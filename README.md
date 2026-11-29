@@ -98,10 +98,11 @@ Open http://localhost:8000/web/. The built bundles in `web/pkg-webgpu` and
   longer the action freezes and the harder the camera shakes, with an impact
   frame on big ones, and each of fist, kick, club and chain has its own
   sound. That goes for blows you take as well as ones you land.
-- **Season:** each finish pays prize money for your place, your knock-offs
-  and your near misses (Hard pays most). Spend it in the garage on the menu:
-  engine (pull and top speed), handling (grip) and armour (hits cost less
-  balance), three levels each. Progress is kept in the browser.
+- **Garage:** upgrades are free. Tap one on the menu to fit the next level
+  of engine (pull and top speed), handling (grip) or armour (hits cost less
+  balance), three levels each; past the top it goes back to stock. Each
+  finish still pays prize money for your place, your knock-offs and your
+  near misses (Hard pays most). Progress is kept in the browser.
 
 ![Kick and guard](docs/screenshots/combat-poses.jpg)
 

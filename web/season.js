@@ -1,7 +1,7 @@
-// Season: prize money from each race, spent in the garage on upgrades that
-// the wasm fits to the player's bike (Loadout::from_levels in
-// crates/game/src/race.rs). Pure functions plus a small store, so the node
-// tests can drive it without a browser.
+// Season: prize money from each race, and the garage upgrades that the wasm
+// fits to the player's bike (Loadout::from_levels in crates/game/src/race.rs).
+// Upgrades are free: any level can be fitted at any time. Pure functions plus
+// a small store, so the node tests can drive it without a browser.
 
 export const MAX_LEVEL = 3;
 
@@ -11,9 +11,6 @@ export const UPGRADES = Object.freeze([
   { key: 'handling', name: 'Handling', blurb: 'More grip through the bends' },
   { key: 'armour', name: 'Armour', blurb: 'Hits cost you less balance' },
 ]);
-
-// Price of the next level (index = current level). Level 3 is the last.
-export const COSTS = Object.freeze([900, 1800, 3200]);
 
 // Purse by finishing place (1st first); anyone further back gets the last.
 export const PURSE = Object.freeze([1500, 1000, 750, 550, 400, 300, 220, 160]);
@@ -73,17 +70,11 @@ export function bankRace(s, result) {
   };
 }
 
-// Cost of the next level of `key`, or null when it is maxed.
-export function nextCost(s, key) {
-  const lvl = s[key] ?? 0;
-  return lvl >= MAX_LEVEL ? null : COSTS[lvl];
-}
-
-// Buys one level of `key` if affordable; returns the new season or null.
-export function buy(s, key) {
-  const cost = nextCost(s, key);
-  if (cost == null || s.cash < cost) return null;
-  return { ...s, cash: s.cash - cost, [key]: s[key] + 1 };
+// Fits the next level of `key`; past the top it goes back to stock, so a
+// tap cycles 0, 1, 2, 3, 0. Free: cash is never needed. Returns a new season.
+export function fit(s, key) {
+  const lvl = clampLevel(s[key]);
+  return { ...s, [key]: lvl >= MAX_LEVEL ? 0 : lvl + 1 };
 }
 
 // $1,234

@@ -8,7 +8,7 @@ import {
   ResolutionGovernor, DIFFICULTIES, pickDifficulty, WEAPONS,
 } from './hud.js';
 import {
-  UPGRADES, MAX_LEVEL, loadSeason, saveSeason, bankRace, payout, nextCost, buy, money,
+  UPGRADES, MAX_LEVEL, loadSeason, saveSeason, bankRace, payout, fit, money,
 } from './season.js';
 import { applyStyle, canvasPalette, direct, prefersReducedMotion } from './design.js';
 
@@ -24,7 +24,7 @@ function replaceCanvas() {
 const ui = {
   boot: $('boot'), bootStatus: $('boot-status'), menu: $('menu'), tracks: $('tracks'), start: $('start'),
   hud: $('hud'), pos: $('h-pos'), suf: $('h-suf'), of: $('h-of'), lap: $('h-lap'), time: $('h-time'), best: $('h-best'),
-  bal: $('h-bal'), guard: $('h-guard'), strike: $('h-strike'), weapon: $('h-weapon'), cash: $('cash'), ups: $('ups'), rPay: $('r-pay'), levels: $('levels'), speed: $('h-speed'), gear: $('h-gear'), boost: $('h-boost'), boostLbl: $('h-boostlbl'), draft: $('draft'),
+  bal: $('h-bal'), guard: $('h-guard'), strike: $('h-strike'), weapon: $('h-weapon'), ups: $('ups'), rPay: $('r-pay'), levels: $('levels'), speed: $('h-speed'), gear: $('h-gear'), boost: $('h-boost'), boostLbl: $('h-boostlbl'), draft: $('draft'),
   count: $('count'), banner: $('banner'), toast: $('toast'), hint: $('hint'), flash: $('flash'),
   tach: $('tach'), minimap: $('minimap'),
   pause: $('pause'), pauseSub: $('pause-sub'), resume: $('resume'), restart: $('restart'), quit: $('quit'),
@@ -228,14 +228,11 @@ function storeSeason() {
 }
 
 function renderGarage() {
-  setText(ui.cash, money(season.cash));
   ui.ups.innerHTML = '';
   for (const u of UPGRADES) {
     const lvl = season[u.key];
-    const cost = nextCost(season, u.key);
     const b = document.createElement('button');
-    b.className = 'up' + (cost != null && season.cash >= cost ? ' can' : '');
-    b.disabled = cost == null || season.cash < cost;
+    b.className = 'up';
     b.title = u.blurb;
     b.innerHTML = '<b></b><div class="pips"></div><small></small>';
     b.querySelector('b').textContent = u.name;
@@ -245,11 +242,10 @@ function renderGarage() {
       if (i < lvl) pip.className = 'on';
       pips.appendChild(pip);
     }
-    b.querySelector('small').textContent = cost == null ? 'Maxed' : `Upgrade ${money(cost)}`;
+    b.querySelector('small').textContent = lvl >= MAX_LEVEL ? 'Maxed · tap for stock' : lvl === 0 ? 'Stock · tap to upgrade' : `Level ${lvl} · tap to upgrade`;
+    b.setAttribute('aria-label', `${u.name}, level ${lvl} of ${MAX_LEVEL}`);
     b.addEventListener('click', () => {
-      const next = buy(season, u.key);
-      if (!next) return;
-      season = next;
+      season = fit(season, u.key);
       storeSeason();
       renderGarage();
     });
@@ -498,7 +494,7 @@ function showPay(place, h) {
     ui.rPay.appendChild(d);
   };
   for (const [label, v] of p.lines) line(label, money(v));
-  line(`Prize money · cash ${money(season.cash)}`, `+${money(p.total)}`, 'tot');
+  line('Prize money', `+${money(p.total)}`, 'tot');
 }
 
 // ---------------------------------------------------------------- audio ----
