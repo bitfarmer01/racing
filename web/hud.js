@@ -18,8 +18,11 @@ export const WEAPONS = Object.freeze(['', 'Club', 'Chain']);
 export const CUE = Object.freeze({
   BEEP: 1, GO: 2, WALL: 3, CONTACT: 4, HIT_LANDED: 5, GOT_HIT: 6, CRASH: 7, LAP: 8, FINISHED: 9, OVERTAKE: 10,
   GUARDED: 11, PARRIED: 12, WAS_PARRIED: 13, KNOCKOFF: 14, LAUNCH: 15,
-  TRAFFIC_CRASH: 16, NEAR_MISS: 17, ARMED: 18, DISARMED: 19, HUNTED: 20, MOOD: 21,
+  TRAFFIC_CRASH: 16, NEAR_MISS: 17, ARMED: 18, DISARMED: 19, HUNTED: 20, GUARD_BROKEN: 21,
 });
+
+// What a blow was struck with (cue `a` for HIT_LANDED and GOT_HIT).
+export const BLOWS = Object.freeze(['fist', 'kick', 'club', 'chain']);
 
 // Difficulty levels (crates/game/src/difficulty.rs) for the menu.
 export const DIFFICULTIES = Object.freeze([

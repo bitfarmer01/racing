@@ -78,6 +78,25 @@ pub fn pack_hud(h: &runtime::Hud, paused: bool) -> [f32; HUD_LEN] {
 }
 
 /// 0 bare-handed, 1 club, 2 chain.
+/// 64 bits from the browser's random source and clock.
+#[cfg(target_arch = "wasm32")]
+fn fresh_seed() -> u64 {
+    let hi = (js_sys::Math::random() * 4_294_967_296.0) as u64;
+    let lo = (js_sys::Math::random() * 4_294_967_296.0) as u64;
+    let now = js_sys::Date::now() as u64;
+    ((hi << 32) | lo) ^ now.rotate_left(17) | 1
+}
+
+/// Blow codes for cues: 0 fist, 1 kick, 2 club, 3 chain.
+fn blow_code(b: runtime::Blow) -> f32 {
+    match b {
+        runtime::Blow::Fist => 0.0,
+        runtime::Blow::Kick => 1.0,
+        runtime::Blow::Club => 2.0,
+        runtime::Blow::Chain => 3.0,
+    }
+}
+
 fn weapon_code(w: Option<game::race::WeaponKind>) -> f32 {
     use game::race::WeaponKind;
     match w {
@@ -97,8 +116,9 @@ pub fn pack_cues(cues: &[runtime::Cue], out: &mut Vec<f32>) {
             Cue::Go => (2.0, 0.0, 0.0),
             Cue::WallHit(s) => (3.0, s, 0.0),
             Cue::Contact(s) => (4.0, s, 0.0),
-            Cue::HitLanded(kick) => (5.0, if kick { 1.0 } else { 0.0 }, 0.0),
-            Cue::GotHit => (6.0, 0.0, 0.0),
+            Cue::HitLanded(blow, weight) => (5.0, blow_code(blow), weight),
+            Cue::GotHit(blow, weight) => (6.0, blow_code(blow), weight),
+            Cue::GuardBroken(mine) => (21.0, if mine { 1.0 } else { 0.0 }, 0.0),
             Cue::Crash => (7.0, 0.0, 0.0),
             Cue::Lap(n, t) => (8.0, n as f32, t),
             Cue::Finished(p) => (9.0, p as f32, 0.0),
@@ -113,7 +133,6 @@ pub fn pack_cues(cues: &[runtime::Cue], out: &mut Vec<f32>) {
             Cue::Armed(kind) => (18.0, weapon_code(Some(kind)), 0.0),
             Cue::Disarmed => (19.0, 0.0, 0.0),
             Cue::Hunted(i) => (20.0, i as f32, 0.0),
-            Cue::Mood(brawl) => (21.0, if brawl { 1.0 } else { 0.0 }, 0.0),
         };
         out.extend_from_slice(&[code, a, b]);
     }
@@ -222,14 +241,16 @@ mod browser {
             let renderer =
                 Renderer::new(&adapter, &device, &queue, format, w, h, Settings::default());
             let def = by_slug(&slug).unwrap_or(catalog()[0]);
+            // A fresh seed every page load, so no two visits replay a race.
+            let seed = fresh_seed();
             let mut game = Game {
                 surface,
                 device,
                 config,
                 renderer,
-                session: Session::new(def, 1),
+                session: Session::new(def, seed),
                 slug: def.slug.to_owned(),
-                seed: 1,
+                seed,
                 difficulty: Difficulty::Normal,
                 loadout: Loadout::default(),
                 cues: Vec::new(),
@@ -259,8 +280,8 @@ mod browser {
 
         fn new_session(&mut self, slug: &str) {
             let def = by_slug(slug).unwrap_or(catalog()[0]);
-            self.seed = self
-                .seed
+            // New entropy each race, stirred into the last seed.
+            self.seed = (self.seed ^ fresh_seed())
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(1442695040888963407);
             let cam = self.session.cam_mode;

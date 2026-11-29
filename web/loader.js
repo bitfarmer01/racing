@@ -527,6 +527,7 @@ function handleCues(cues, h) {
     const d = direct(c, h);
     if (d.flash && !reducedMotion) flash(d.flash);
     if (d.sound && audio.ctx) audio.blip(...d.sound);
+    if (d.impact && audio.ctx) audio.impact(...d.impact);
     if (d.toast) toast(...d.toast);
     if (d.later) {
       const [ms, text, kind] = d.later;

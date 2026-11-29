@@ -103,6 +103,28 @@ the rows with each other, not with the tables above:
   is a different scene; the change is within run-to-run noise elsewhere.
 - The simulation is unchanged at about 0.08 ms per frame.
 
+## Round 5: rival fighting, imperfect driving, no fixed timers (2026-11)
+
+Same method at 1280×720, alternating two runs of the round 4 build
+(e838e09) and this one:
+
+| | Golden Coast | Alpine Lake | Dusk Canyon |
+|---|---|---|---|
+| round 4 | 131–143 ms | 141–149 ms | 155–156 ms |
+| this build | 131–136 ms | 142 ms | 151–155 ms |
+
+- Rendering is unchanged; frame times are within run-to-run noise.
+- The simulation went from about 0.09 ms to about 0.10 ms per frame: each
+  rival now reads the nearest foe every tick and draws a few random numbers.
+
+Two ignored probes in `crates/game/src/race.rs` measure the racing itself,
+with a bot in the player's seat (`cargo test --release -p game probe --
+--ignored --nocapture`):
+
+- Lasting passes (held 5 s) per minute after the first, over 36 races:
+  6.7 in round 4, 8.5 now (6.1 within 250 m of the player, up from 5.0).
+- How often fights flare and what rivals do in them.
+
 ## Before (main @ 53aa156)
 
 The previous build was a 2D sprite scaler (two draw calls), measured by its

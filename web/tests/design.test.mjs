@@ -66,6 +66,11 @@ test('harder wall hits flash harder, capped', () => {
 test('combat cues get their words', () => {
   assert.deepEqual(direct({ code: CUE.HIT_LANDED, a: 1, b: 0 }, hud()).toast, ['Kick!', 'best']);
   assert.deepEqual(direct({ code: CUE.HIT_LANDED, a: 0, b: 0 }, hud()).toast, ['Hit!', 'best']);
+  assert.deepEqual(direct({ code: CUE.HIT_LANDED, a: 2, b: 0.9 }, hud()).impact, ['club', 0.9]);
+  assert.deepEqual(direct({ code: CUE.GOT_HIT, a: 3, b: 0.4 }, hud()).impact, ['chain', 0.4]);
+  assert.ok(direct({ code: CUE.GOT_HIT, a: 1, b: 0.9 }, hud()).flash > 0);
+  assert.equal(direct({ code: CUE.GOT_HIT, a: 0, b: 0.3 }, hud()).flash, undefined);
+  assert.deepEqual(direct({ code: CUE.GUARD_BROKEN, a: 1, b: 0 }, hud()).toast, ['Guard broken', 'bad']);
   assert.deepEqual(direct({ code: CUE.PARRIED, a: 0, b: 0 }, hud()).toast, ['Parry!', 'best']);
   assert.deepEqual(direct({ code: CUE.WAS_PARRIED, a: 0, b: 0 }, hud()).toast, ['Parried', 'bad']);
   assert.deepEqual(direct({ code: CUE.GUARDED, a: 0, b: 0 }, hud()).toast, ['Blocked', '']);
@@ -82,9 +87,4 @@ test('traffic, weapons and hunters get their words', () => {
   assert.deepEqual(direct({ code: CUE.DISARMED, a: 0, b: 0 }, hud()).toast, ['Weapon gone', 'bad']);
   assert.match(direct({ code: CUE.HUNTED, a: 3, b: 0, name: 'Vex' }, hud()).toast[0], /^Vex is coming/);
   assert.match(direct({ code: CUE.HUNTED, a: 3, b: 0 }, hud()).toast[0], /^A rival/);
-});
-
-test('the pack\'s mood swings are announced', () => {
-  assert.deepEqual(direct({ code: CUE.MOOD, a: 1, b: 0 }, hud()).toast, ['The pack turns rough', 'bad']);
-  assert.deepEqual(direct({ code: CUE.MOOD, a: 0, b: 0 }, hud()).toast, ['The pack settles', '']);
 });

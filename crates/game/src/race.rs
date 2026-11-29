@@ -3,7 +3,7 @@
 use glam::Vec2;
 use sim::rng::XorShift64;
 
-use crate::ai::{Rival, GRUDGE_SECS};
+use crate::ai::{FightView, Foe, Rival, Style};
 use crate::bike::{wrap_angle, Bike, Controls, Tuning};
 use crate::difficulty::Difficulty;
 use crate::track::{Track, TrackDef};
@@ -27,6 +27,20 @@ const KICK_HIT_AT: f32 = 0.3;
 const KICK_COOLDOWN: f32 = 1.1;
 const KICK_DAMAGE: f32 = 52.0;
 const BALANCE_REGEN: f32 = 9.0;
+/// Sideways shove of a clean punch and kick (m/s), and the share of speed
+/// each knocks off.
+const PUNCH_SHOVE: f32 = 4.6;
+const KICK_SHOVE: f32 = 7.5;
+const PUNCH_SLOW: f32 = 0.04;
+const KICK_SLOW: f32 = 0.09;
+/// A kick into a raised guard smashes through: this much of it still lands,
+/// and the guard comes down.
+const GUARD_BREAK_SOAK: f32 = 0.6;
+/// A feint is pulled this far into its wind-up, and leaves this recovery.
+const FEINT_PULL: f32 = 0.7;
+const FEINT_RECOVER: f32 = 0.18;
+/// How long a rider rocks after a clean blow.
+pub const FLINCH_SECS: f32 = 0.45;
 /// Guard: how fast it comes up, how much of a hit it soaks, and how soon
 /// after raising it a hit is parried instead.
 const GUARD_RISE: f32 = 9.0;
@@ -79,8 +93,33 @@ impl WeaponKind {
 
     fn shove(self) -> f32 {
         match self {
-            WeaponKind::Club => 4.4,
-            WeaponKind::Chain => 3.6,
+            WeaponKind::Club => 7.0,
+            WeaponKind::Chain => 5.6,
+        }
+    }
+
+    /// Swing length and when in it the blow lands: a club is slow and
+    /// heavy to bring round, a chain quicker.
+    fn timing(self) -> (f32, f32) {
+        match self {
+            WeaponKind::Club => (0.6, 0.27),
+            WeaponKind::Chain => (0.5, 0.2),
+        }
+    }
+
+    /// How far fore and aft a swing still connects.
+    fn sweep(self) -> f32 {
+        match self {
+            WeaponKind::Club => 1.9,
+            WeaponKind::Chain => 2.6,
+        }
+    }
+
+    /// Share of the victim's speed a clean blow knocks off.
+    fn slow(self) -> f32 {
+        match self {
+            WeaponKind::Club => 0.12,
+            WeaponKind::Chain => 0.08,
         }
     }
 
@@ -173,6 +212,14 @@ pub enum EventKind {
     Hit {
         attacker: usize,
         kick: bool,
+        /// What it was struck with, if not bare hands.
+        weapon: Option<WeaponKind>,
+        /// 0..1 how heavy the blow was.
+        weight: f32,
+    },
+    /// A kick smashed through this bike's raised guard.
+    GuardBroken {
+        attacker: usize,
     },
     /// This bike's guard soaked a strike.
     Blocked {
@@ -227,10 +274,6 @@ pub enum EventKind {
         n: u32,
     },
     Go,
-    /// The pack's mood changed: rough (true) or calm again.
-    Mood {
-        brawl: bool,
-    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -246,6 +289,7 @@ pub enum Strike {
 }
 
 impl Strike {
+    /// Bare timing: swing length and when the blow lands.
     pub fn secs(self) -> f32 {
         match self {
             Strike::Punch => SWING_SECS,
@@ -253,7 +297,7 @@ impl Strike {
         }
     }
 
-    fn hit_at(self) -> f32 {
+    pub fn hit_at(self) -> f32 {
         match self {
             Strike::Punch => SWING_HIT_AT,
             Strike::Kick => KICK_HIT_AT,
@@ -275,13 +319,20 @@ pub struct Racer {
     pub swing_side: f32,
     pub swing_landed: bool,
     pub swing_kind: Strike,
+    /// This swing's length and the moment in it the blow lands (weapons
+    /// change both), and whether it is a feint to be pulled.
+    pub swing_total: f32,
+    pub swing_hit_at: f32,
+    pub swing_feint: bool,
+    /// Strikes started, so a watcher can tell one wind-up from the next.
+    pub swing_no: u32,
+    /// Rocked by a blow: seconds left of the flinch, and which way.
+    pub flinch: f32,
+    pub flinch_side: f32,
     pub attack_cooldown: f32,
     /// 0..1 guard; `guard_held` counts seconds since it went up.
     pub guard: f32,
     pub guard_held: f32,
-    /// Rival guard: seconds until it goes up, then seconds to hold it.
-    pub ai_guard_in: f32,
-    pub ai_guard_hold: f32,
     pub wrong_way: f32,
     pub hits_landed: u32,
     pub knockdowns: u32,
@@ -307,11 +358,15 @@ impl Racer {
             swing_side: 1.0,
             swing_landed: false,
             swing_kind: Strike::Punch,
+            swing_total: SWING_SECS,
+            swing_hit_at: SWING_HIT_AT,
+            swing_feint: false,
+            swing_no: 0,
+            flinch: 0.0,
+            flinch_side: 1.0,
             attack_cooldown: 0.0,
             guard: 0.0,
             guard_held: 0.0,
-            ai_guard_in: -1.0,
-            ai_guard_hold: 0.0,
             wrong_way: 0.0,
             hits_landed: 0,
             knockdowns: 0,
@@ -334,19 +389,32 @@ impl Racer {
 
     /// 0..1 through the current strike, if any.
     pub fn swing_phase(&self) -> Option<f32> {
-        (self.swing > 0.0).then(|| 1.0 - self.swing / self.swing_kind.secs())
+        (self.swing > 0.0).then(|| 1.0 - self.swing / self.swing_total)
     }
 
     pub fn guarding(&self) -> bool {
         self.guard > 0.5
     }
 
+    /// 0..1 how hard the rider is rocking from a blow.
+    pub fn flinching(&self) -> f32 {
+        (self.flinch / FLINCH_SECS).clamp(0.0, 1.0)
+    }
+
+    /// Timing of a strike of `kind` with what it carries: (length, lands at).
+    fn timing(&self, kind: Strike) -> (f32, f32) {
+        match (kind, self.weapon) {
+            (Strike::Punch, Some(w)) => w.kind.timing(),
+            _ => (kind.secs(), kind.hit_at()),
+        }
+    }
+
     /// Reach, damage and shove of the next swing.
     fn strike_stats(&self, kind: Strike) -> (std::ops::Range<f32>, f32, f32) {
         match (kind, self.weapon) {
-            (Strike::Kick, _) => (0.3..3.1, KICK_DAMAGE, 5.0),
+            (Strike::Kick, _) => (0.3..3.1, KICK_DAMAGE, KICK_SHOVE),
             (Strike::Punch, Some(w)) => (w.kind.reach(), w.kind.damage(), w.kind.shove()),
-            (Strike::Punch, None) => (0.3..2.7, HIT_DAMAGE, 3.2),
+            (Strike::Punch, None) => (0.3..2.7, HIT_DAMAGE, PUNCH_SHOVE),
         }
     }
 }
@@ -371,10 +439,6 @@ pub struct Race {
     pub player_armour: f32,
     /// Engine power each bike started with, before catch-up.
     base_power: Vec<f32>,
-    /// The pack is riding rough: brawlers hunt and everyone swings.
-    pub brawl: bool,
-    /// Seconds left of the current calm or brawl.
-    pub mood_t: f32,
     rng: XorShift64,
     last_player_place: usize,
     beeps: u32,
@@ -412,23 +476,30 @@ impl Race {
             let (tuning, rival) = if slot == PLAYER {
                 (loadout.tuning, None)
             } else {
-                // Front of the grid is quicker; every rival differs a little.
-                let quality = 1.0 - row / n as f32;
+                // Speed is drawn fresh each race and only loosely follows
+                // the grid, so quick riders often start behind slow ones
+                // and have to come through.
+                let quality = 0.3 * (1.0 - row / n as f32) + 0.7 * rng.next_f32();
                 let pace = difficulty.rival_pace();
                 let tuning = Tuning {
-                    power: (0.93 + 0.07 * quality + rng.next_f32_in(-0.04, 0.04)) * pace,
-                    grip: 0.95 + 0.05 * quality,
-                    top_speed: (0.95 + 0.05 * quality + rng.next_f32_in(-0.035, 0.035)) * pace,
+                    // Lasting differences stay small; most of the gap between
+                    // riders comes from form, pushes and mistakes on the day.
+                    power: (0.955 + 0.045 * quality + rng.next_f32_in(-0.02, 0.02)) * pace,
+                    grip: 0.96 + 0.04 * quality,
+                    top_speed: (0.965 + 0.035 * quality + rng.next_f32_in(-0.02, 0.02)) * pace,
                 };
                 let lane = rng.next_f32_in(-0.9, 0.9);
-                let commitment = (0.80
-                    + 0.14 * quality
+                let commitment = (0.83
+                    + 0.1 * quality
                     + rng.next_f32_in(-0.02, 0.02)
                     + difficulty.rival_nerve())
                 .clamp(0.7, 0.97);
                 let aggression =
                     (rng.next_f32_in(0.25, 0.95) * difficulty.rival_aggression()).min(1.0);
-                (tuning, Some(Rival::new(lane, commitment, aggression)))
+                let mut r = Rival::new(lane, commitment, aggression);
+                // Faster riders are usually tidier, but not always.
+                r.skill = (0.4 + 0.45 * quality + rng.next_f32_in(-0.18, 0.18)).clamp(0.15, 0.97);
+                (tuning, Some(r))
             };
             bikes.push(Bike::new(&track, s, lateral, tuning));
             let name = if slot == PLAYER {
@@ -439,24 +510,44 @@ impl Race {
             racers.push(Racer::new(name, -back));
             rivals.push(rival);
         }
-        // The angriest riders come looking for you; some bring weapons.
-        let mut by_anger: Vec<usize> = (1..n).collect();
-        by_anger.sort_by(|&a, &b| {
-            let ag = |i: usize| rivals[i].as_ref().map_or(0.0, |r: &Rival| r.aggression);
-            ag(b).total_cmp(&ag(a))
-        });
-        for &i in by_anger.iter().take(difficulty.brawlers()) {
+        // Hot-heads and weapons are drawn at random, the angrier riders
+        // more likely.
+        let anger: Vec<f32> = (0..n)
+            .map(|i| {
+                rivals[i]
+                    .as_ref()
+                    .map_or(0.0, |r: &Rival| 0.1 + r.aggression)
+            })
+            .collect();
+        for i in pick_weighted(&anger, difficulty.brawlers(), &mut rng) {
             if let Some(r) = rivals[i].as_mut() {
                 r.brawler = true;
             }
         }
-        for (k, &i) in by_anger.iter().take(difficulty.armed_rivals()).enumerate() {
-            let kind = if k % 2 == 0 {
+        for i in pick_weighted(&anger, difficulty.armed_rivals(), &mut rng) {
+            let kind = if rng.next_f32() < 0.5 {
                 WeaponKind::Club
             } else {
                 WeaponKind::Chain
             };
             racers[i].weapon = Some(Weapon::new(kind));
+        }
+        // Fighting styles: drawn, leaning on what each rider is like.
+        for i in 1..n {
+            let armed = racers[i].weapon.is_some();
+            if let Some(r) = rivals[i].as_mut() {
+                let w = Style::ALL.map(|st| match st {
+                    Style::Bruiser => 1.0 + if r.brawler { 0.8 } else { 0.0 },
+                    Style::Counter => 0.6 + 1.4 * (1.0 - r.aggression) + 0.6 * r.skill,
+                    Style::Rammer => 0.8 + if r.brawler { 0.8 } else { 0.0 },
+                    Style::Slasher => 0.4 + if armed { 3.0 } else { 0.0 },
+                });
+                r.style = Style::ALL[pick_weighted(&w, 1, &mut rng)[0]];
+            }
+        }
+        // Every rival rolls its own dice from the race seed.
+        for r in rivals.iter_mut().flatten() {
+            r.seed(rng.next_u64());
         }
         let traffic = Traffic::spawn(&track, difficulty.traffic_density(), &mut rng);
         let laps = track.def.laps;
@@ -476,8 +567,6 @@ impl Race {
             guard_chance: difficulty.rival_guard(),
             player_armour: loadout.armour,
             base_power,
-            brawl: false,
-            mood_t: difficulty.calm_secs() * 0.5,
             rng,
             last_player_place: n,
             beeps: 0,
@@ -543,24 +632,28 @@ impl Race {
         self.rank();
     }
 
-    /// Fights come in waves: a spell of clean racing, then a spell where
-    /// the pack rides rough, and round again.
+    /// Sets what the race asks of each rival's temper. Nothing here is on a
+    /// timer or a trigger: fights start and stop inside each rival, by chance.
     fn mood(&mut self) {
-        self.mood_t -= DT;
-        if self.mood_t <= 0.0 {
-            self.brawl = !self.brawl;
-            self.mood_t = if self.brawl {
-                self.difficulty.brawl_secs()
-            } else {
-                self.difficulty.calm_secs()
+        let n = self.bikes.len();
+        let final_lap = |p: f32| p > self.track.length * (self.laps as f32 - 1.0);
+        let me_place = self.place_of(PLAYER);
+        for i in 1..n {
+            let place = self.place_of(i);
+            let prog = self.racers[i].progress;
+            let Some(r) = self.rivals[i].as_mut() else {
+                continue;
             };
-            if self.racers[PLAYER].finish_time.is_none() {
-                self.push(PLAYER, EventKind::Mood { brawl: self.brawl });
+            // A position battle with the player, and the last lap, stoke it.
+            let mut urgency = 1.0;
+            if place.abs_diff(me_place) == 1 {
+                urgency += 0.4;
             }
-        }
-        let calm = !self.brawl;
-        for r in self.rivals.iter_mut().flatten() {
-            r.set_calm(calm);
+            if final_lap(prog) {
+                urgency += 0.5;
+            }
+            r.urgency = urgency;
+            r.heat_scale = self.difficulty.temper_scale();
         }
     }
 
@@ -620,10 +713,14 @@ impl Race {
                 *player_input
             } else {
                 let roll = self.rng.next_f32();
+                let view = self.fight_view(i);
+                let guard_skill = self.guard_chance / Difficulty::Normal.rival_guard();
                 let others: Vec<&Bike> =
                     (0..n).filter(|&j| j != i).map(|j| &self.bikes[j]).collect();
                 let prey = (i != PLAYER && !player_finished).then(|| &self.bikes[PLAYER]);
                 let rival = self.rivals[i].get_or_insert_with(|| Rival::new(0.0, 0.88, 0.0));
+                rival.view = view;
+                rival.guard_skill = guard_skill;
                 let mut c = rival.drive(
                     &self.bikes[i],
                     &others,
@@ -638,20 +735,11 @@ impl Race {
                 if i != PLAYER {
                     self.bikes[i].tuning.power = self.base_power[i] * self.difficulty.catch_up(gap);
                 }
-                // A rival's guard goes up when it saw a strike coming.
-                let r = &mut self.racers[i];
-                if r.ai_guard_in >= 0.0 {
-                    r.ai_guard_in -= DT;
-                    if r.ai_guard_in < 0.0 {
-                        r.ai_guard_hold = 0.6;
-                    }
-                }
-                r.ai_guard_hold = (r.ai_guard_hold - DT).max(0.0);
-                c.block = r.ai_guard_hold > 0.0;
                 if self.racers[i].finish_time.is_some() {
                     c.throttle *= 0.55;
                     c.attack = false;
                     c.kick = false;
+                    c.feint = false;
                     c.boost = false;
                 }
                 c
@@ -674,7 +762,20 @@ impl Race {
                 controls.boost = false;
                 controls.attack = false;
                 controls.kick = false;
+                controls.feint = false;
             }
+            // A rider rocked by a blow wobbles and sheds speed for a moment.
+            let fl = r.flinching();
+            if fl > 0.0 {
+                // A decaying wobble, not a steady pull.
+                let wob = ((FLINCH_SECS - r.flinch) * 22.0).cos();
+                controls.steer += r.flinch_side * 0.4 * fl * wob;
+                controls.throttle *= 1.0 - 0.5 * fl;
+                controls.attack = false;
+                controls.kick = false;
+                controls.feint = false;
+            }
+            r.flinch = (r.flinch - DT).max(0.0);
             // Slipstream: tucked in behind another bike.
             let me = &self.bikes[i];
             let mut drafting = false;
@@ -698,9 +799,11 @@ impl Race {
                 bike.boost = (bike.boost + 0.06 * DT).min(1.0);
             }
             if controls.kick && bike.is_riding() {
-                self.start_swing(i, Strike::Kick);
+                self.start_swing(i, Strike::Kick, false);
             } else if controls.attack && bike.is_riding() {
-                self.start_swing(i, Strike::Punch);
+                self.start_swing(i, Strike::Punch, false);
+            } else if controls.feint && bike.is_riding() {
+                self.start_swing(i, Strike::Punch, true);
             }
             let bike = &mut self.bikes[i];
             let fx = bike.step(&self.track, &controls, DT);
@@ -718,12 +821,57 @@ impl Race {
         }
     }
 
-    fn start_swing(&mut self, i: usize, kind: Strike) {
-        let r = &mut self.racers[i];
+    /// What rival `i` can see of the fight around it.
+    fn fight_view(&self, i: usize) -> FightView {
+        let r = &self.racers[i];
+        let me = &self.bikes[i];
+        let mut view = FightView {
+            foe: None,
+            balance: r.balance,
+            can_strike: r.swing <= 0.0 && r.attack_cooldown <= 0.0 && r.flinch <= 0.0,
+            punch_reach: r.strike_stats(Strike::Punch).0.end,
+            kick_reach: r.strike_stats(Strike::Kick).0.end,
+            armed: r.weapon.is_some(),
+            since_hit: r.since_hit,
+        };
+        let mut best = f32::MAX;
+        for (j, o) in self.bikes.iter().enumerate() {
+            if j == i || !o.is_solid() {
+                continue;
+            }
+            let rel = o.pos2() - me.pos2();
+            let along = rel.dot(me.fwd());
+            let across = rel.dot(me.right());
+            let d = rel.length();
+            if along.abs() > 4.0 || across.abs() > 4.5 || d >= best {
+                continue;
+            }
+            best = d;
+            let t = &self.racers[j];
+            // Its wind-up, if aimed this way: a feint looks the same.
+            let toward = (-rel).dot(o.right()) * t.swing_side > 0.0;
+            let incoming = (t.swing > 0.0 && !t.swing_landed && toward)
+                .then_some(t.swing_hit_at - (t.swing_total - t.swing))
+                .filter(|&left| left > -0.02);
+            view.foe = Some(Foe {
+                is_player: j == PLAYER,
+                along,
+                across,
+                swing_no: t.swing_no,
+                incoming,
+                guarding: t.guarding(),
+                open: (t.swing <= 0.0 && t.attack_cooldown > 0.2) || t.flinch > 0.0,
+                balance: t.balance,
+            });
+        }
+        view
+    }
+
+    fn start_swing(&mut self, i: usize, kind: Strike, feint: bool) {
+        let r = &self.racers[i];
         if r.swing > 0.0 || r.attack_cooldown > 0.0 {
             return;
         }
-        let mut target = None;
         // Swing towards the nearest bike alongside (default: right).
         let me = &self.bikes[i];
         let mut side = 1.0;
@@ -736,7 +884,6 @@ impl Race {
             let d = rel.length();
             if d < best && d < 4.0 {
                 best = d;
-                target = Some(j);
                 side = if rel.dot(me.right()) >= 0.0 {
                     1.0
                 } else {
@@ -745,28 +892,20 @@ impl Race {
             }
         }
         let r = &mut self.racers[i];
-        r.swing = kind.secs();
+        let (total, hit_at) = r.timing(kind);
+        r.swing = total;
+        r.swing_total = total;
+        r.swing_hit_at = hit_at;
         r.swing_kind = kind;
         r.swing_side = side;
         r.swing_landed = false;
-        r.attack_cooldown = kind.secs()
+        r.swing_feint = feint;
+        r.swing_no = r.swing_no.wrapping_add(1);
+        r.attack_cooldown = total
             + match kind {
                 Strike::Punch => ATTACK_COOLDOWN,
                 Strike::Kick => KICK_COOLDOWN,
             };
-        // A rival that sees it coming may get its guard up, early enough
-        // to parry or a beat too late.
-        if let Some(j) = target {
-            let roll = self.rng.next_f32();
-            let t = &mut self.racers[j];
-            if j != PLAYER
-                && roll < self.guard_chance
-                && t.ai_guard_hold <= 0.0
-                && t.ai_guard_in < 0.0
-            {
-                t.ai_guard_in = self.rng.next_f32_in(0.0, kind.hit_at() + 0.05);
-            }
-        }
     }
 
     fn combat(&mut self) {
@@ -784,13 +923,24 @@ impl Race {
             let kind = r.swing_kind;
             let before = r.swing;
             r.swing = (r.swing - DT).max(0.0);
-            let total = kind.secs();
-            let crossed = total - before < kind.hit_at() && total - r.swing >= kind.hit_at();
+            let (total, hit_at) = (r.swing_total, r.swing_hit_at);
+            // A feint is pulled before it lands, leaving a short recovery.
+            if r.swing_feint && total - r.swing >= hit_at * FEINT_PULL {
+                r.swing = 0.0;
+                r.swing_feint = false;
+                r.attack_cooldown = FEINT_RECOVER;
+                continue;
+            }
+            let crossed = total - before < hit_at && total - r.swing >= hit_at;
             if !crossed || r.swing_landed || !self.bikes[i].is_riding() {
                 continue;
             }
             let side = r.swing_side;
             let reach = r.strike_stats(kind).0;
+            let sweep = match (kind, r.weapon) {
+                (Strike::Punch, Some(w)) => w.kind.sweep(),
+                _ => 1.9,
+            };
             let me = self.bikes[i].clone();
             for j in 0..n {
                 if j == i || !self.bikes[j].is_solid() {
@@ -799,7 +949,7 @@ impl Race {
                 let rel = self.bikes[j].pos2() - me.pos2();
                 let along = rel.dot(me.fwd());
                 let across = rel.dot(me.right()) * side;
-                if along.abs() < 1.9 && reach.contains(&across) {
+                if along.abs() < sweep && reach.contains(&across) {
                     self.strike(i, j, kind, side);
                     break;
                 }
@@ -838,8 +988,12 @@ impl Race {
             return;
         }
         let (_, damage, shove) = self.racers[i].strike_stats(kind);
+        let weapon = match kind {
+            Strike::Punch => self.racers[i].weapon.map(|w| w.kind),
+            Strike::Kick => None,
+        };
         // Each clean or blocked weapon blow wears it down.
-        if kind == Strike::Punch {
+        if weapon.is_some() {
             if let Some(w) = self.racers[i].weapon.as_mut() {
                 w.uses = w.uses.saturating_sub(1);
                 if w.uses == 0 {
@@ -848,30 +1002,71 @@ impl Race {
                 }
             }
         }
-        let soak = if guard { GUARD_SOAK } else { 1.0 };
+        // A kick smashes a guard aside; anything else is mostly soaked.
+        let broke = guard && kind == Strike::Kick;
+        let soak = match (guard, broke) {
+            (false, _) => 1.0,
+            (true, true) => GUARD_BREAK_SOAK,
+            (true, false) => GUARD_SOAK,
+        };
+        // Each blow lands a little differently.
+        let jolt = self.rng.next_f32_in(0.8, 1.2);
         let right = self.bikes[i].right();
         let target = &mut self.bikes[j];
-        target.vel += right * side * shove * if guard { 0.4 } else { 1.0 };
-        target.yaw_rate += side * 0.6 * soak;
-        if guard {
+        target.vel += right * side * shove * soak.max(0.4) * jolt;
+        target.yaw_rate += side * (0.5 + 0.9 * soak) * jolt;
+        if guard && !broke {
             self.push(j, EventKind::Blocked { attacker: i });
-        } else {
-            self.racers[i].hits_landed += 1;
-            // Hit a rival and it remembers.
-            if i == PLAYER {
-                if let Some(r) = self.rivals[j].as_mut() {
-                    r.grudge = GRUDGE_SECS;
-                }
-            }
-            self.bikes[i].boost = (self.bikes[i].boost + 0.12).min(1.0);
-            self.push(
-                j,
-                EventKind::Hit {
-                    attacker: i,
-                    kick: kind == Strike::Kick,
-                },
-            );
+            self.damage(j, damage * soak, i);
+            return;
         }
+        if broke {
+            let t = &mut self.racers[j];
+            t.guard = 0.0;
+            t.guard_held = 0.0;
+            self.push(j, EventKind::GuardBroken { attacker: i });
+        }
+        // A clean blow knocks speed off and rocks the rider.
+        let slow = match (kind, weapon) {
+            (Strike::Kick, _) => KICK_SLOW,
+            (Strike::Punch, Some(w)) => w.slow(),
+            (Strike::Punch, None) => PUNCH_SLOW,
+        } * soak
+            * jolt;
+        self.bikes[j].vel *= 1.0 - slow;
+        let pushed = (right * side).dot(self.bikes[j].right());
+        let t = &mut self.racers[j];
+        t.flinch = (FLINCH_SECS * soak * jolt).min(FLINCH_SECS);
+        t.flinch_side = if pushed >= 0.0 { 1.0 } else { -1.0 };
+        // Caught mid wind-up: the swing is knocked out of them.
+        if t.swing > 0.0 && !t.swing_landed {
+            t.swing = 0.0;
+            t.swing_feint = false;
+            t.attack_cooldown = t.attack_cooldown.max(0.5);
+        }
+        self.racers[i].hits_landed += 1;
+        // Hit a rival and it remembers.
+        if i == PLAYER {
+            if let Some(r) = self.rivals[j].as_mut() {
+                // How much, and whether it turns on you now, is a roll.
+                let chance = 0.3 + 0.5 * r.aggression;
+                r.provoke(if kind == Strike::Kick { 0.45 } else { 0.35 }, chance);
+            }
+        } else if let Some(r) = self.rivals[j].as_mut() {
+            // Rival on rival: it gets wound up all the same.
+            r.provoke(0.2, 0.0);
+        }
+        self.bikes[i].boost = (self.bikes[i].boost + 0.12).min(1.0);
+        let weight = (damage * soak * jolt / 60.0).clamp(0.2, 1.0);
+        self.push(
+            j,
+            EventKind::Hit {
+                attacker: i,
+                kick: kind == Strike::Kick,
+                weapon,
+                weight,
+            },
+        );
         self.damage(j, damage * soak, i);
     }
 
@@ -1056,6 +1251,14 @@ impl Race {
                     a.yaw_rate -= nrm.dot(a.right()) * 0.25;
                     b.yaw_rate += nrm.dot(b.right()) * 0.25;
                     if -rel > 1.0 {
+                        // Being bumped winds a rider up, more so the harder.
+                        let k = (-rel / 4.0).min(1.5);
+                        for (who, other) in [(i, j), (j, i)] {
+                            if let Some(r) = self.rivals[who].as_mut() {
+                                let chance = if other == PLAYER { 0.03 * k } else { 0.0 };
+                                r.provoke(0.1 * k, chance);
+                            }
+                        }
                         self.events.push(Event {
                             bike: i,
                             kind: EventKind::BikeContact { speed: -rel },
@@ -1146,6 +1349,12 @@ impl Race {
             if gained {
                 let b = &mut self.bikes[PLAYER];
                 b.boost = (b.boost + OVERTAKE_BOOST).min(1.0);
+                // The rider you just passed may take it personally.
+                if let Some(&passed) = self.order.get(place) {
+                    if let Some(r) = self.rivals[passed].as_mut() {
+                        r.provoke(0.15, 0.04);
+                    }
+                }
             }
             self.push(PLAYER, EventKind::Overtake { gained });
         }
@@ -1194,6 +1403,34 @@ fn split_two<T>(v: &mut [T], i: usize, j: usize) -> (&mut T, &mut T) {
     debug_assert!(i < j);
     let (lo, hi) = v.split_at_mut(j);
     (&mut lo[i], &mut hi[0])
+}
+
+/// Draws `count` distinct indices, each with probability in proportion to
+/// its weight (zero weights are never drawn).
+fn pick_weighted(weights: &[f32], count: usize, rng: &mut XorShift64) -> Vec<usize> {
+    let mut w = weights.to_vec();
+    let mut out = Vec::new();
+    for _ in 0..count {
+        let total: f32 = w.iter().sum();
+        if total <= 0.0 {
+            break;
+        }
+        let mut r = rng.next_f32() * total;
+        let mut chosen = w.len() - 1;
+        for (i, &x) in w.iter().enumerate() {
+            if x > 0.0 && r < x {
+                chosen = i;
+                break;
+            }
+            r -= x;
+        }
+        while w[chosen] <= 0.0 {
+            chosen -= 1;
+        }
+        w[chosen] = 0.0;
+        out.push(chosen);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1269,11 +1506,12 @@ mod tests {
                 "{}: lap {lap:.1}s = {avg_kmh:.0} km/h",
                 def.name
             );
-            // Traffic and rival-on-rival fights put a few down; not a pile-up.
-            assert!(crashes <= 9, "{}: {crashes} rival crashes", def.name);
+            // Traffic, misjudged corners and rival-on-rival fights put a few
+            // down; not a pile-up.
+            assert!(crashes <= 14, "{}: {crashes} rival crashes", def.name);
             for (i, b) in race.bikes.iter().enumerate().skip(1) {
                 assert!(
-                    b.track_pos.lateral.abs() < race.track.half_width + 6.0,
+                    b.track_pos.lateral.abs() < race.track.half_width_at(b.track_pos.s) + 6.0,
                     "{} rider {i} is off in the weeds",
                     def.name
                 );
@@ -1311,6 +1549,9 @@ mod tests {
         let mut race = Race::new(catalog()[0], 3);
         race.phase = Phase::Racing;
         race.guard_chance = 0.0;
+        if let Some(r) = race.rivals[1].as_mut() {
+            r.passive = true;
+        }
         let s = 40.0;
         let track = race.track.clone();
         race.bikes[PLAYER] = Bike::new(&track, s, 0.0, Tuning::default());
@@ -1346,11 +1587,14 @@ mod tests {
         };
         run(&mut a, punch, 90);
         let seen = run(&mut b, kick, 90);
-        assert!(seen.iter().any(|e| e.kind
-            == EventKind::Hit {
+        assert!(seen.iter().any(|e| matches!(
+            e.kind,
+            EventKind::Hit {
                 attacker: PLAYER,
-                kick: true
-            }));
+                kick: true,
+                ..
+            }
+        )));
         assert!(b.racers[1].balance < a.racers[1].balance);
     }
 
@@ -1360,7 +1604,7 @@ mod tests {
         let mut race = duel();
         race.racers[PLAYER].guard = 1.0;
         race.racers[PLAYER].guard_held = 1.0; // up for a while: block, not parry
-        race.start_swing(1, Strike::Punch);
+        race.start_swing(1, Strike::Punch, false);
         let block = Controls {
             block: true,
             ..Controls::default()
@@ -1378,7 +1622,7 @@ mod tests {
 
         // Guard raised just before the blow lands: parried, attacker hurt.
         let mut race = duel();
-        race.start_swing(1, Strike::Punch);
+        race.start_swing(1, Strike::Punch, false);
         let mut seen = Vec::new();
         for k in 0..80 {
             let c = if k >= 8 { block } else { Controls::default() };
@@ -1444,30 +1688,6 @@ mod tests {
     }
 
     #[test]
-    fn fights_come_in_waves() {
-        let mut race = Race::new(catalog()[0], 7);
-        let d = race.difficulty;
-        let mut moods = Vec::new();
-        for _ in 0..(150.0 / DT) as usize {
-            race.tick(&Controls::default());
-            for e in &race.events {
-                if let EventKind::Mood { brawl } = e.kind {
-                    moods.push((race.clock, brawl));
-                }
-            }
-            if matches!(race.phase, Phase::Racing) {
-                let calm = race.rivals.iter().flatten().all(|r| r.calm);
-                assert_eq!(calm, !race.brawl);
-            }
-        }
-        // A calm opening, then rough and calm spells in turn.
-        assert!(moods.len() >= 4, "{moods:?}");
-        assert!((moods[0].0 - d.calm_secs() * 0.5).abs() < 0.1 && moods[0].1);
-        assert!((moods[1].0 - moods[0].0 - d.brawl_secs()).abs() < 0.1 && !moods[1].1);
-        assert!((moods[2].0 - moods[1].0 - d.calm_secs()).abs() < 0.1 && moods[2].1);
-    }
-
-    #[test]
     fn harder_levels_field_quicker_rivals() {
         let lap_pace = |d: Difficulty| {
             let race = Race::with_difficulty(catalog()[0], 7, d);
@@ -1482,5 +1702,149 @@ mod tests {
         let [e, n, h] = Difficulty::ALL.map(lap_pace);
         assert!(e < n && n < h, "{e} {n} {h}");
         assert_eq!(Race::new(catalog()[0], 7).difficulty, Difficulty::Normal);
+    }
+}
+
+/// How much the running order changes: lasting passes (held 5 s) per
+/// minute after the first, over 36 races with a bot in the player's seat.
+/// Slow, so ignored; run with `cargo test --release -p game probe -- --ignored --nocapture`.
+#[cfg(test)]
+mod shuffle_probe {
+    use super::*;
+    use crate::ai::Rival;
+    use crate::tracks::catalog;
+
+    #[test]
+    #[ignore]
+    fn probe_order_changes() {
+        let mut all = 0.0;
+        let mut near_all = 0.0;
+        for def in catalog() {
+            for seed in [3u64, 7, 11, 19, 23, 31, 41, 53, 61, 77, 89, 97] {
+                let mut race = Race::new(*def, seed);
+                let mut bot = Rival::new(0.0, 0.9, 0.0);
+                bot.seed(seed ^ 99);
+                let n = race.bikes.len();
+                // Settled order of each pair, the pending order and since when.
+                let mut settled = vec![vec![0i8; n]; n];
+                let mut pending = vec![vec![(0i8, 0.0f32); n]; n];
+                let (mut passes, mut near) = (0, 0);
+                let mut t = 0.0;
+                while t < 300.0 {
+                    let others: Vec<&Bike> = race.bikes.iter().skip(1).collect();
+                    let c = bot.drive(
+                        &race.bikes[PLAYER],
+                        &others,
+                        &race.traffic.cars,
+                        None,
+                        &race.track,
+                        DT,
+                        0.5,
+                    );
+                    race.tick(&c);
+                    t += DT;
+                    for a in 1..n {
+                        for b in (a + 1)..n {
+                            let d = race.racers[a].progress - race.racers[b].progress;
+                            let sg = if d > 0.0 { 1 } else { -1 };
+                            if pending[a][b].0 != sg {
+                                pending[a][b] = (sg, t);
+                            }
+                            if t - pending[a][b].1 > 5.0 && settled[a][b] != sg {
+                                if settled[a][b] != 0 && t > 60.0 {
+                                    passes += 1;
+                                    let pp = race.racers[PLAYER].progress;
+                                    if (race.racers[a].progress - pp).abs() < 250.0 {
+                                        near += 1;
+                                    }
+                                }
+                                settled[a][b] = sg;
+                            }
+                        }
+                    }
+                }
+                let ps: Vec<f32> = (1..n).map(|i| race.racers[i].progress).collect();
+                let spread = ps.iter().cloned().fold(f32::MIN, f32::max)
+                    - ps.iter().cloned().fold(f32::MAX, f32::min);
+                eprintln!("spread {spread:.0}");
+                let per_min = passes as f32 / 4.0;
+                all += per_min;
+                near_all += near as f32 / 4.0;
+                eprintln!(
+                    "{} seed {seed}: {per_min:.1} lasting passes/min ({:.1} near the player)",
+                    def.name,
+                    near as f32 / 4.0
+                );
+            }
+        }
+        eprintln!(
+            "mean {:.2} passes/min, {:.2} near the player",
+            all / 36.0,
+            near_all / 36.0
+        );
+    }
+
+    /// How often fights flare up and what rivals do in them, with a bot
+    /// in the player's seat that never fights back.
+    #[test]
+    #[ignore]
+    fn probe_fights() {
+        for def in catalog() {
+            for seed in [3u64, 7, 11] {
+                let mut race = Race::new(*def, seed);
+                let mut bot = Rival::new(0.0, 0.9, 0.0);
+                bot.seed(seed);
+                let mut hits_on_me = 0;
+                let mut rr = 0;
+                let mut blocked = 0;
+                let mut broken = 0;
+                let mut feints = 0;
+                let mut first = None;
+                let mut t = 0.0;
+                let mut last_no = vec![0u32; race.bikes.len()];
+                let mut fight_secs = 0.0;
+                while t < 300.0 {
+                    let others: Vec<&Bike> = race.bikes.iter().skip(1).collect();
+                    let c = bot.drive(
+                        &race.bikes[PLAYER],
+                        &others,
+                        &race.traffic.cars,
+                        None,
+                        &race.track,
+                        DT,
+                        0.5,
+                    );
+                    race.tick(&c);
+                    t += DT;
+                    if race.rivals.iter().flatten().any(|r| r.fighting()) {
+                        fight_secs += DT;
+                    }
+                    for (i, r) in race.racers.iter().enumerate() {
+                        if r.swing_no != last_no[i] {
+                            last_no[i] = r.swing_no;
+                            if r.swing_feint {
+                                feints += 1;
+                            }
+                        }
+                    }
+                    for e in &race.events {
+                        match e.kind {
+                            EventKind::Hit { attacker, .. } => {
+                                if e.bike == PLAYER {
+                                    hits_on_me += 1;
+                                    first.get_or_insert(t);
+                                } else if attacker != PLAYER {
+                                    rr += 1;
+                                }
+                            }
+                            EventKind::Blocked { .. } | EventKind::Parried { .. } => blocked += 1,
+                            EventKind::GuardBroken { .. } => broken += 1,
+                            _ => {}
+                        }
+                    }
+                }
+                eprintln!("{} {seed}: hits on player {hits_on_me} (first at {first:?}), rival-on-rival hits {rr}, blocks {blocked}, guard breaks {broken}, feints {feints}, some fight on {fight_secs:.0}s of 300", def.name);
+            }
+        }
     }
 }

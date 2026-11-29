@@ -12,7 +12,7 @@
 //    frames, sparks, shake) are already driven from the same cues inside the
 //    wasm. Nothing else in the page decides what a cue looks or sounds like.
 
-import { CUE, HUD, WEAPONS, formatTime, ordinal } from './hud.js';
+import { BLOWS, CUE, HUD, WEAPONS, formatTime, ordinal } from './hud.js';
 
 // Parses `--name: value;` pairs as produced by `style_css`.
 export function parseStyle(css) {
@@ -54,6 +54,8 @@ export function prefersReducedMotion() {
   return !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 }
 
+const HIT_WORDS = ['Hit!', 'Kick!', 'Clubbed!', 'Chained!'];
+
 const place = (h) => `${h[HUD.POSITION]}${ordinal(h[HUD.POSITION])}`;
 
 // What the page does for each cue. Each entry takes the cue `{code, a, b}`
@@ -62,6 +64,7 @@ const place = (h) => `${h[HUD.POSITION]}${ordinal(h[HUD.POSITION])}`;
 //   later: [ms, text, kind]  a second toast after a beat
 //   flash: 0..1              edge flash strength (skipped for reduced motion)
 //   sound: [hz, secs, wave, gain]
+//   impact: [blow, weight]   a struck sound: 'fist' | 'kick' | 'club' | 'chain', 0..1
 //   finished: true           the race is over for the player
 export const DIRECTION = {
   [CUE.WALL]: (c) => ({
@@ -71,11 +74,16 @@ export const DIRECTION = {
   [CUE.CONTACT]: () => ({ sound: [120, 0.06, 'square', 0.2] }),
   // Hits and crashes get an impact frame in the 3D picture; the page only
   // adds the sound and the word.
-  // a = 1 for a kick.
-  [CUE.HIT_LANDED]: (c) =>
+  // a = blow (0 fist, 1 kick, 2 club, 3 chain), b = weight 0..1.
+  [CUE.HIT_LANDED]: (c) => ({
+    toast: [HIT_WORDS[c.a] || 'Hit!', 'best'],
+    impact: [BLOWS[c.a] || 'fist', c.b],
+  }),
+  // Your guard was kicked aside (a = 1), or you kicked through theirs.
+  [CUE.GUARD_BROKEN]: (c) =>
     c.a > 0
-      ? { toast: ['Kick!', 'best'], sound: [140, 0.12, 'triangle', 0.5] }
-      : { toast: ['Hit!', 'best'], sound: [180, 0.08, 'triangle', 0.4] },
+      ? { toast: ['Guard broken', 'bad'], flash: 0.3, impact: ['kick', 0.8] }
+      : { toast: ['Guard smashed', 'best'] },
   // Your guard soaked a strike.
   [CUE.GUARDED]: () => ({ toast: ['Blocked', ''], sound: [260, 0.05, 'square', 0.2] }),
   // You raised your guard just in time: the attacker is stunned.
@@ -88,7 +96,11 @@ export const DIRECTION = {
     c.a > 0
       ? { toast: ['Perfect start', 'best'], sound: [740, 0.1, 'sine', 0.25] }
       : { toast: ['Wheelspin', 'bad'] },
-  [CUE.GOT_HIT]: () => ({ sound: [95, 0.1, 'square', 0.35] }),
+  // a = blow, b = weight: the heavy ones flash the edges.
+  [CUE.GOT_HIT]: (c) => ({
+    impact: [BLOWS[c.a] || 'fist', c.b],
+    ...(c.b > 0.6 ? { flash: 0.2 + 0.3 * c.b } : {}),
+  }),
   // You went into a car: the loudest thing in the game.
   [CUE.TRAFFIC_CRASH]: () => ({
     toast: ['Wrecked', 'bad'],
@@ -105,11 +117,6 @@ export const DIRECTION = {
   [CUE.DISARMED]: () => ({ toast: ['Weapon gone', 'bad'], sound: [150, 0.1, 'square', 0.25] }),
   // a = rival's bike index; the loader adds `name` (cues carry indices).
   [CUE.HUNTED]: (c) => ({ toast: [`${c.name || 'A rival'} is coming for you`, 'bad'], sound: [300, 0.18, 'sawtooth', 0.2] }),
-  // a = 1 when the pack turns rough, 0 when it settles into clean racing.
-  [CUE.MOOD]: (c) =>
-    c.a > 0
-      ? { toast: ['The pack turns rough', 'bad'], sound: [220, 0.22, 'sawtooth', 0.22] }
-      : { toast: ['The pack settles', ''] },
   [CUE.CRASH]: () => ({ sound: [55, 0.3, 'sawtooth', 0.5] }),
   [CUE.LAP]: (c, h) => {
     const best = h[HUD.BEST_LAP];

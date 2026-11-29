@@ -711,6 +711,10 @@ function __wbg_get_imports() {
             const ret = new Uint8Array(arg0, arg1 >>> 0, arg2 >>> 0);
             return ret;
         },
+        __wbg_now_463ac581d2fc7ea3: function() {
+            const ret = Date.now();
+            return ret;
+        },
         __wbg_prototypesetcall_13162965d1fe7aa3: function(arg0, arg1, arg2) {
             Uint8Array.prototype.set.call(getArrayU8FromWasm0(arg0, arg1), arg2);
         },
@@ -731,6 +735,10 @@ function __wbg_get_imports() {
         },
         __wbg_queue_3dd21301b01f04a9: function(arg0) {
             const ret = arg0.queue;
+            return ret;
+        },
+        __wbg_random_df36b90cd78a7d54: function() {
+            const ret = Math.random();
             return ret;
         },
         __wbg_requestAdapter_dc3b730968f39ede: function(arg0, arg1) {

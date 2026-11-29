@@ -44,9 +44,12 @@ pub enum Cue {
     Go,
     WallHit(f32),
     Contact(f32),
-    /// The player's strike landed (true: a kick).
-    HitLanded(bool),
-    GotHit,
+    /// The player's strike landed, with what and how hard (0..1).
+    HitLanded(Blow, f32),
+    /// The player was struck, with what and how hard (0..1).
+    GotHit(Blow, f32),
+    /// A kick smashed a guard: true when it was the player's.
+    GuardBroken(bool),
     /// The player's guard soaked a strike.
     Guarded,
     /// The player parried a strike.
@@ -68,11 +71,29 @@ pub enum Cue {
     Disarmed,
     /// A rival (bike index) has come looking for the player.
     Hunted(usize),
-    /// The pack turned rough (true) or settled down again.
-    Mood(bool),
     Lap(u32, f32),
     Finished(usize),
     Overtake(bool),
+}
+
+/// What a blow was struck with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blow {
+    Fist,
+    Kick,
+    Club,
+    Chain,
+}
+
+impl Blow {
+    fn of(kick: bool, weapon: Option<WeaponKind>) -> Self {
+        match (kick, weapon) {
+            (true, _) => Blow::Kick,
+            (false, Some(WeaponKind::Club)) => Blow::Club,
+            (false, Some(WeaponKind::Chain)) => Blow::Chain,
+            (false, None) => Blow::Fist,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -283,6 +304,7 @@ impl Session {
             boost: input.boost,
             attack: input.attack,
             kick: input.kick,
+            feint: false,
             block: input.block,
         };
         // Hit-stop: the world holds for a beat; the camera and sparks don't.
@@ -336,7 +358,6 @@ impl Session {
             let mine = e.bike == PLAYER;
             match e.kind {
                 EventKind::CountdownBeep { n } => self.cues.push(Cue::Beep(n)),
-                EventKind::Mood { brawl } => self.cues.push(Cue::Mood(brawl)),
                 EventKind::Go => self.cues.push(Cue::Go),
                 EventKind::WallHit { speed } => {
                     let p = b.pos
@@ -359,21 +380,47 @@ impl Session {
                         self.cues.push(Cue::Contact(speed));
                     }
                 }
-                EventKind::Hit { attacker, kick } => {
+                EventKind::Hit {
+                    attacker,
+                    kick,
+                    weapon,
+                    weight,
+                } => {
+                    let blow = Blow::of(kick, weapon);
                     self.burst_dust(
                         b.pos + Vec3::Y * 1.2,
-                        if kick { 10 } else { 6 },
+                        4 + (weight * 10.0) as usize,
                         [0.5, 0.48, 0.45],
                     );
+                    if weapon.is_some() {
+                        self.burst_sparks(b.pos + Vec3::Y * 1.25, b, 4 + (weight * 10.0) as usize);
+                    }
+                    // Heavier blows hold the frame longer and shake harder;
+                    // only the big ones get the impact frame.
+                    let heavy = weight > 0.6;
                     if mine {
-                        self.trauma = (self.trauma + if kick { 0.6 } else { 0.45 }).min(1.0);
-                        self.impact = IMPACT_SECS;
-                        self.cues.push(Cue::GotHit);
+                        self.trauma = (self.trauma + 0.25 + 0.45 * weight).min(1.0);
+                        self.hit_stop = self.hit_stop.max(HIT_STOP_SECS * (0.3 + 0.9 * weight));
+                        if heavy {
+                            self.impact = IMPACT_SECS;
+                        }
+                        self.cues.push(Cue::GotHit(blow, weight));
                     } else if attacker == PLAYER {
-                        self.impact = IMPACT_SECS;
-                        self.hit_stop = HIT_STOP_SECS;
-                        self.trauma = (self.trauma + 0.2).min(1.0);
-                        self.cues.push(Cue::HitLanded(kick));
+                        self.hit_stop = self.hit_stop.max(HIT_STOP_SECS * (0.5 + 1.1 * weight));
+                        self.trauma = (self.trauma + 0.1 + 0.3 * weight).min(1.0);
+                        if heavy {
+                            self.impact = IMPACT_SECS;
+                        }
+                        self.cues.push(Cue::HitLanded(blow, weight));
+                    }
+                }
+                EventKind::GuardBroken { attacker } => {
+                    self.burst_sparks(b.pos + Vec3::Y * 1.2, b, 12);
+                    if mine {
+                        self.trauma = (self.trauma + 0.35).min(1.0);
+                        self.cues.push(Cue::GuardBroken(true));
+                    } else if attacker == PLAYER {
+                        self.cues.push(Cue::GuardBroken(false));
                     }
                 }
                 EventKind::Blocked { attacker } => {
@@ -823,7 +870,14 @@ impl Session {
                     let world = s.pos + s.rider + Vec3::Y * 0.1;
                     (model.inverse().transform_point3(world) - hip, s.spin)
                 } else {
-                    (Vec3::ZERO, 0.0)
+                    // Rocked by a blow: knocked sideways and back, the head
+                    // snapping first, then settling.
+                    let f = r.flinching();
+                    let snap = f * f * (3.0 - 2.0 * f);
+                    (
+                        Vec3::new(r.flinch_side * 0.24 * snap, -0.06 * snap, -0.08 * snap),
+                        -0.32 * snap,
+                    )
                 };
                 let ground_y = self.race.track.ground_at(s.pos.x, s.pos.z, &b.track_pos);
                 // Full contact on the road, fading over the first metre of air.

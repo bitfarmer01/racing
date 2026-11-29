@@ -55,6 +55,8 @@ pub struct Controls {
     pub attack: bool,
     /// Kick: slower, longer reach, hits harder.
     pub kick: bool,
+    /// Start a punch's wind-up and pull it before it lands, to bait a guard.
+    pub feint: bool,
     /// Guard up: soaks most of a hit; raised just before one lands, it
     /// parries. The rider sits up, so the bike pulls a little less.
     pub block: bool,
