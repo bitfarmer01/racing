@@ -253,8 +253,8 @@ fn fs_main(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
         let lw = smoothstep(-0.03, 0.03, e) * (1.0 - smoothstep(0.27, 0.33, e));
         c = mix(c, vec3<f32>(0.75, 0.75, 0.72) * (0.85 + 0.15 * grain), lw);
         rough = mix(rough, 0.45, lw);
-        // Lane paint: a dashed centreline and dashed lane dividers, since
-        // traffic runs both ways. Widths are antialiased by screen footprint.
+        // Lane paint: a dashed centreline and dashed lane dividers, which
+        // give a sense of speed. Widths are antialiased by screen footprint.
         let aa = aa_u;
         let dash = step(fract(s / 9.0), 0.45);
         let cl = (1.0 - smoothstep(0.07 - aa, 0.07 + aa, abs(u))) * dash;

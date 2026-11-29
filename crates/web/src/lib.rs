@@ -39,7 +39,7 @@ pub fn style_css(slug: &str) -> String {
 }
 
 /// Number of floats in [`Game::hud`].
-pub const HUD_LEN: usize = 28;
+pub const HUD_LEN: usize = 27;
 
 /// Packs the HUD snapshot into a flat array (layout mirrored in loader.js).
 pub fn pack_hud(h: &runtime::Hud, paused: bool) -> [f32; HUD_LEN] {
@@ -72,7 +72,6 @@ pub fn pack_hud(h: &runtime::Hud, paused: bool) -> [f32; HUD_LEN] {
         weapon_code(h.weapon),
         h.weapon_uses as f32,
         h.knockoffs as f32,
-        h.near_misses as f32,
         h.hits_landed as f32,
     ]
 }
@@ -128,8 +127,6 @@ pub fn pack_cues(cues: &[runtime::Cue], out: &mut Vec<f32>) {
             Cue::WasParried => (13.0, 0.0, 0.0),
             Cue::KnockOff => (14.0, 0.0, 0.0),
             Cue::Launch(perfect) => (15.0, if perfect { 1.0 } else { 0.0 }, 0.0),
-            Cue::TrafficCrash => (16.0, 0.0, 0.0),
-            Cue::NearMiss(oncoming) => (17.0, if oncoming { 1.0 } else { 0.0 }, 0.0),
             Cue::Armed(kind) => (18.0, weapon_code(Some(kind)), 0.0),
             Cue::Disarmed => (19.0, 0.0, 0.0),
             Cue::Hunted(i) => (20.0, i as f32, 0.0),
@@ -405,8 +402,7 @@ mod browser {
                 .create_view(&wgpu::TextureViewDescriptor::default());
             let bikes = self.session.bike_draws();
             let particles = self.session.particles();
-            let cars = self.session.car_draws();
-            let input = self.session.frame_input(&bikes, &cars, &particles);
+            let input = self.session.frame_input(&bikes, &particles);
             self.renderer.render(&view, &input);
             frame.present();
         }

@@ -11,7 +11,7 @@ use game::difficulty::Difficulty;
 use game::race::{EventKind, Loadout, Phase, Race, Strike, WeaponKind, DT, PLAYER, RIVAL_NAMES};
 use game::track::{Track, TrackDef};
 use render::style::palette;
-use render::{BikeDraw, Camera, CarDraw, FrameInput, Particle, ParticleKind};
+use render::{BikeDraw, Camera, FrameInput, Particle, ParticleKind};
 use sim::rng::XorShift64;
 
 /// Raw player input for one frame.
@@ -61,10 +61,6 @@ pub enum Cue {
     /// The player's start: perfect, or wheelspin.
     Launch(bool),
     Crash,
-    /// The player went into a car.
-    TrafficCrash,
-    /// The player threaded past a car (true: an oncoming one).
-    NearMiss(bool),
     /// The player picked up a weapon.
     Armed(WeaponKind),
     /// The player's weapon was taken or broke.
@@ -162,18 +158,6 @@ fn boost_flame() -> [f32; 4] {
     let [r, g, b] = palette::BOOST.linear();
     [r * 9.0 + 0.6, g * 9.0, b * 9.0, 1.0]
 }
-
-/// Road-car colours: duller, everyday paint so the race bikes stand out.
-pub const CAR_PAINTS: [([f32; 3], [f32; 3]); 8] = [
-    ([0.55, 0.56, 0.58], [0.0; 3]),
-    ([0.06, 0.06, 0.07], [0.0; 3]),
-    ([0.75, 0.74, 0.70], [0.0; 3]),
-    ([0.30, 0.04, 0.05], [0.0; 3]),
-    ([0.05, 0.12, 0.30], [0.0; 3]),
-    ([0.20, 0.26, 0.18], [0.0; 3]),
-    ([0.62, 0.50, 0.30], [0.0; 3]),
-    ([0.80, 0.62, 0.05], [0.0; 3]),
-];
 
 pub const PAINTS: [([f32; 3], [f32; 3]); 8] = [
     ([0.80, 0.04, 0.03], [0.85, 0.85, 0.86]),
@@ -319,15 +303,7 @@ impl Session {
                 let me = &self.race.bikes[PLAYER];
                 let others: Vec<&Bike> = self.race.bikes.iter().skip(1).collect();
                 let roll = self.rng.next_f32();
-                controls = ai.drive(
-                    me,
-                    &others,
-                    &self.race.traffic.cars,
-                    None,
-                    &self.race.track,
-                    DT,
-                    roll,
-                );
+                controls = ai.drive(me, &others, None, &self.race.track, DT, roll);
                 if self.race.is_counting_down() {
                     controls.throttle = 0.7;
                 }
@@ -449,31 +425,6 @@ impl Session {
                         self.cues.push(Cue::KnockOff);
                     }
                 }
-                EventKind::TrafficCrash { speed } => {
-                    self.burst_sparks(b.pos + Vec3::Y * 0.7, b, 60);
-                    self.burst_dust(b.pos + Vec3::Y * 0.6, 22, [0.5, 0.48, 0.46]);
-                    // Glass.
-                    self.burst_glass(b.pos + Vec3::Y * 1.0, b, 24);
-                    if mine {
-                        self.trauma = 1.0;
-                        self.impact = IMPACT_SECS;
-                        self.hit_stop = HIT_STOP_SECS * (1.0 + (speed / 30.0).min(1.5));
-                        self.cues.push(Cue::TrafficCrash);
-                    }
-                }
-                EventKind::CarScrape { speed } => {
-                    self.burst_sparks(b.pos + Vec3::Y * 0.6, b, 12 + speed as usize * 2);
-                    if mine {
-                        self.trauma = (self.trauma + 0.15 + speed * 0.03).min(1.0);
-                        self.cues.push(Cue::Contact(speed));
-                    }
-                }
-                EventKind::NearMiss { oncoming } => {
-                    if mine {
-                        self.trauma = (self.trauma + 0.12).min(1.0);
-                        self.cues.push(Cue::NearMiss(oncoming));
-                    }
-                }
                 EventKind::Armed { kind, from } => {
                     if mine {
                         self.cues.push(Cue::Armed(kind));
@@ -569,33 +520,6 @@ impl Session {
                 0.0,
                 9.0,
                 1.2,
-            );
-        }
-    }
-
-    /// Bright shards that tumble and fall: a windscreen going.
-    fn burst_glass(&mut self, at: Vec3, b: &Bike, n: usize) {
-        let v = Vec3::new(b.vel.x, 0.0, b.vel.y);
-        for _ in 0..n {
-            let r = Vec3::new(
-                self.rng.next_f32_in(-1.0, 1.0),
-                self.rng.next_f32_in(0.5, 2.0),
-                self.rng.next_f32_in(-1.0, 1.0),
-            );
-            let life = self.rng.next_f32_in(0.5, 1.0);
-            self.spawn(
-                Particle {
-                    kind: ParticleKind::Glow,
-                    pos: at,
-                    size: 0.03,
-                    color: [1.6, 2.0, 2.4, 1.0],
-                    vel: v * 0.4 + r * 4.0,
-                    stretch: 0.004,
-                },
-                life,
-                0.0,
-                12.0,
-                0.8,
             );
         }
     }
@@ -928,45 +852,6 @@ impl Session {
             .collect()
     }
 
-    /// Road traffic, slightly extrapolated to this frame.
-    pub fn car_draws(&self) -> Vec<CarDraw> {
-        self.car_draws_near(self.cam_pos)
-    }
-
-    /// Cars within draw distance of `eye`.
-    pub fn car_draws_near(&self, eye: Vec3) -> Vec<CarDraw> {
-        let back = (1.0 - self.alpha()) * DT;
-        self.race
-            .traffic
-            .cars
-            .iter()
-            .filter(|c| c.pos.distance_squared(eye) < 320.0 * 320.0)
-            .map(|c| {
-                let v = c.vel() * back;
-                let pos = c.pos - Vec3::new(v.x, 0.0, v.y);
-                let f = Vec3::new(c.heading.cos(), 0.0, c.heading.sin());
-                let r = Vec3::new(-c.heading.sin(), 0.0, c.heading.cos());
-                let basis = Mat4::from_cols(
-                    r.extend(0.0),
-                    Vec3::Y.extend(0.0),
-                    (-f).extend(0.0),
-                    pos.extend(1.0),
-                );
-                let (paint, _) = CAR_PAINTS[c.paint as usize % CAR_PAINTS.len()];
-                CarDraw {
-                    model: basis * Mat4::from_rotation_x(c.pitch) * Mat4::from_rotation_z(-c.roll),
-                    kind: c.kind.index(),
-                    paint,
-                    brake: if c.stopped > 0.0 || c.speed < c.cruise - 4.0 {
-                        1.0
-                    } else {
-                        0.0
-                    },
-                }
-            })
-            .collect()
-    }
-
     pub fn particles(&self) -> Vec<Particle> {
         self.particles.iter().map(|l| l.p).collect()
     }
@@ -989,7 +874,6 @@ impl Session {
     pub fn frame_input<'a>(
         &self,
         bikes: &'a [BikeDraw],
-        cars: &'a [CarDraw],
         particles: &'a [Particle],
     ) -> FrameInput<'a> {
         let b = &self.race.bikes[PLAYER];
@@ -999,7 +883,6 @@ impl Session {
             camera: self.camera(),
             time: self.time,
             bikes,
-            cars,
             particles,
             start_lights: self.start_lights(),
             boost: if b.boosting { 1.0 } else { 0.0 },
@@ -1057,7 +940,6 @@ impl Session {
             weapon: r.weapon.map(|w| w.kind),
             weapon_uses: r.weapon.map_or(0, |w| w.uses as u32),
             knockoffs: r.knockoffs,
-            near_misses: r.near_misses,
             hits_landed: r.hits_landed,
         }
     }
@@ -1118,7 +1000,6 @@ pub struct Hud {
     pub weapon: Option<WeaponKind>,
     pub weapon_uses: u32,
     pub knockoffs: u32,
-    pub near_misses: u32,
     pub hits_landed: u32,
 }
 

@@ -19,3 +19,9 @@ wgpu = { version = "25.0.0", default-features = false, features = [
     "metal",
     "dx12",
 ] }
+
+[dev-dependencies]
+# Same naga that wgpu uses, for the browser shader checks in tests/browser.rs:
+# WGSL parsing and validation as WebGPU sees it, and the GLSL ES 3.0
+# translation the WebGL2 bundle runs.
+naga = { version = "25.0.1", features = ["wgsl-in", "glsl-out"] }

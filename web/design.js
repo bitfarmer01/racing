@@ -101,17 +101,6 @@ export const DIRECTION = {
     impact: [BLOWS[c.a] || 'fist', c.b],
     ...(c.b > 0.6 ? { flash: 0.2 + 0.3 * c.b } : {}),
   }),
-  // You went into a car: the loudest thing in the game.
-  [CUE.TRAFFIC_CRASH]: () => ({
-    toast: ['Wrecked', 'bad'],
-    flash: 0.9,
-    sound: [48, 0.45, 'sawtooth', 0.6],
-  }),
-  // a = 1 when the car was coming the other way (worth more boost).
-  [CUE.NEAR_MISS]: (c) =>
-    c.a > 0
-      ? { toast: ['Near miss · oncoming', 'best'], sound: [990, 0.06, 'sine', 0.22] }
-      : { toast: ['Near miss', 'best'], sound: [820, 0.05, 'sine', 0.16] },
   // a = weapon code (1 club, 2 chain).
   [CUE.ARMED]: (c) => ({ toast: [`${WEAPONS[c.a] || 'Weapon'} grabbed`, 'best'], sound: [420, 0.12, 'triangle', 0.35] }),
   [CUE.DISARMED]: () => ({ toast: ['Weapon gone', 'bad'], sound: [150, 0.1, 'square', 0.25] }),

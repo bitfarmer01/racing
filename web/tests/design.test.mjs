@@ -79,10 +79,7 @@ test('combat cues get their words', () => {
   assert.deepEqual(direct({ code: CUE.LAUNCH, a: 0, b: 0 }, hud()).toast, ['Wheelspin', 'bad']);
 });
 
-test('traffic, weapons and hunters get their words', () => {
-  assert.deepEqual(direct({ code: CUE.TRAFFIC_CRASH, a: 0, b: 0 }, hud()).toast, ['Wrecked', 'bad']);
-  assert.match(direct({ code: CUE.NEAR_MISS, a: 1, b: 0 }, hud()).toast[0], /oncoming/);
-  assert.deepEqual(direct({ code: CUE.NEAR_MISS, a: 0, b: 0 }, hud()).toast, ['Near miss', 'best']);
+test('weapons and hunters get their words', () => {
   assert.deepEqual(direct({ code: CUE.ARMED, a: 2, b: 0 }, hud()).toast, ['Chain grabbed', 'best']);
   assert.deepEqual(direct({ code: CUE.DISARMED, a: 0, b: 0 }, hud()).toast, ['Weapon gone', 'bad']);
   assert.match(direct({ code: CUE.HUNTED, a: 3, b: 0, name: 'Vex' }, hud()).toast[0], /^Vex is coming/);

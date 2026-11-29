@@ -83,6 +83,7 @@ branch:
   0.07 ms per frame.
 - The Dusk Canyon drop is a different scene at the bench mark, not a
   speed-up: the race plays out differently by 8 s.
+- Traffic was taken out again in round 6.
 
 ## Round 4: ramps, wide straights, hairpins, fight waves (2026-11)
 
