@@ -152,3 +152,12 @@ cargo clippy -p web --target wasm32-unknown-unknown --no-default-features --feat
 cargo test --workspace
 (cd web && npm test)
 ```
+
+Browsers compile the shaders themselves and enforce rules the native
+compiler skips; a shader that breaks one is thrown out and the screen stays
+black. `cargo test -p render --test browser` holds every shader to them:
+core WebGPU WGSL with no extra capabilities, screen-space derivatives only
+in uniform control flow (Chrome's rule), a clean GLSL ES 3.0 translation for
+WebGL2, and render-target formats every WebGPU browser must support. It
+runs as part of `cargo test --workspace`. It is not a real browser: open
+the page with the console showing after shader changes.

@@ -780,6 +780,7 @@ dependencies = [
  "bytemuck",
  "game",
  "glam",
+ "naga",
  "wgpu",
 ]
 
