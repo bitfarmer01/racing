@@ -89,15 +89,6 @@ impl Difficulty {
         }
     }
 
-    /// Scales how much road traffic there is.
-    pub fn traffic_density(self) -> f32 {
-        match self {
-            Difficulty::Easy => 0.7,
-            Difficulty::Normal => 1.0,
-            Difficulty::Hard => 1.3,
-        }
-    }
-
     /// Rivals who start the race carrying a weapon.
     pub fn armed_rivals(self) -> usize {
         match self {

@@ -15,7 +15,6 @@ export const UPGRADES = Object.freeze([
 // Purse by finishing place (1st first); anyone further back gets the last.
 export const PURSE = Object.freeze([1500, 1000, 750, 550, 400, 300, 220, 160]);
 export const KNOCKOFF_BONUS = 150;
-export const NEAR_MISS_BONUS = 40;
 // Harder fields pay more.
 export const DIFFICULTY_PAY = Object.freeze({ easy: 0.6, normal: 1, hard: 1.6 });
 
@@ -49,12 +48,11 @@ export function saveSeason(s) {
 
 // What one race paid: { lines: [[label, amount]], total }.
 // `place` is 1-based; `difficulty` a slug.
-export function payout({ place, knockoffs = 0, nearMisses = 0, difficulty = 'normal' }) {
+export function payout({ place, knockoffs = 0, difficulty = 'normal' }) {
   const k = DIFFICULTY_PAY[difficulty] ?? 1;
   const purse = PURSE[Math.min(Math.max(place, 1), PURSE.length) - 1];
   const lines = [[`${place}${place === 1 ? 'st' : place === 2 ? 'nd' : place === 3 ? 'rd' : 'th'} place`, Math.round(purse * k)]];
   if (knockoffs > 0) lines.push([`${knockoffs} knock-off${knockoffs > 1 ? 's' : ''}`, Math.round(knockoffs * KNOCKOFF_BONUS * k)]);
-  if (nearMisses > 0) lines.push([`${nearMisses} near miss${nearMisses > 1 ? 'es' : ''}`, Math.round(nearMisses * NEAR_MISS_BONUS * k)]);
   return { lines, total: lines.reduce((t, [, v]) => t + v, 0) };
 }
 

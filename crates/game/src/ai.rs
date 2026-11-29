@@ -2,8 +2,7 @@
 //!
 //! Each rival follows a lookahead point on its own lane (cutting to the
 //! inside of corners), plans its speed from the curvature ahead against its
-//! grip budget, swings out to pass slower bikes, threads round road traffic,
-//! and picks fights (punches and kicks) when a bike rides alongside.
+//! grip budget, swings out to pass slower bikes, and picks fights (punches and kicks) when a bike rides alongside.
 //!
 //! Fights are not on a timer. Each rival carries a temper that rises with
 //! what is happening around it (riding close to the player or another bike,
@@ -25,7 +24,6 @@ use sim::rng::XorShift64;
 
 use crate::bike::{wrap_angle, Bike, Controls, BRAKE_DECEL, GRIP_ROAD, TOP_SPEED};
 use crate::track::Track;
-use crate::traffic::Car;
 
 /// Temper gained per second at full closeness on ordinary road, before
 /// the rider's nature, the track and the race scale it.
@@ -51,7 +49,7 @@ pub enum Style {
     /// miss, then punishes.
     Counter,
     /// Would rather bang bars than punch: steers into you, kicks you
-    /// toward the barrier or the traffic.
+    /// toward the barrier.
     Rammer,
     /// Fights at the end of a long reach, especially with a weapon; sways
     /// out of the way rather than blocking.
@@ -204,7 +202,7 @@ pub struct Rival {
     /// Likelihood of swinging at a bike alongside (0..1).
     pub aggression: f32,
     /// How it fights, and how good a rider it is (0..1): skill sets how
-    /// tidy its lines, braking and traffic reading are.
+    /// tidy its lines and braking are.
     pub style: Style,
     pub skill: f32,
     /// Chance scale on getting its guard up, from the difficulty.
@@ -222,13 +220,11 @@ pub struct Rival {
     seen_swing: u32,
     /// Slow random drift in the gap it holds while fighting.
     gap_err: f32,
-    /// Imperfection: drift off its line (m), wobble in its steering, how
-    /// far ahead it is reading the traffic (share), its misjudgement of
-    /// the corner it is in (share of the speed it could carry), and
-    /// whether it is in one.
+    /// Imperfection: drift off its line (m), wobble in its steering, its
+    /// misjudgement of the corner it is in (share of the speed it could
+    /// carry), and whether it is in one.
     line_err: f32,
     steer_err: f32,
-    attention: f32,
     corner_err: f32,
     in_corner: bool,
     /// Temporary lane shift while passing.
@@ -256,10 +252,6 @@ pub struct Rival {
     pub(crate) passive: bool,
     /// True while riding to fight the player this tick.
     pub hunting: bool,
-    /// Steering round a car this tick.
-    pub avoiding: bool,
-    /// The car being avoided (index into the traffic) and the side chosen.
-    avoid: Option<(usize, f32)>,
     /// Lateral it is steering for this tick.
     pub target_lat: f32,
     /// Share of its top speed it is riding at now, drifting toward a goal.
@@ -295,7 +287,6 @@ impl Rival {
             gap_err: 0.0,
             line_err: 0.0,
             steer_err: 0.0,
-            attention: 1.0,
             corner_err: 0.0,
             in_corner: false,
             dodge: 0.0,
@@ -312,8 +303,6 @@ impl Rival {
                 0x9e37_79b9_7f4a_7c15 ^ (lane.to_bits() as u64) << 32 ^ aggression.to_bits() as u64,
             ),
             hunting: false,
-            avoiding: false,
-            avoid: None,
             target_lat: 0.0,
             pace: 1.0,
             pace_goal: 1.0,
@@ -422,15 +411,13 @@ impl Rival {
         }
     }
 
-    /// Decides this tick's controls. `others` are every other bike, `cars`
-    /// the road traffic, `prey` the player's bike; `roll` is a fresh uniform
-    /// random number.
+    /// Decides this tick's controls. `others` are every other bike, `prey`
+    /// the player's bike; `roll` is a fresh uniform random number.
     #[allow(clippy::too_many_arguments)]
     pub fn drive(
         &mut self,
         me: &Bike,
         others: &[&Bike],
-        cars: &[Car],
         prey: Option<&Bike>,
         track: &Track,
         dt: f32,
@@ -447,8 +434,6 @@ impl Rival {
             0.02 + 0.07 * sloppy + 0.18 * shaken,
             dt,
         );
-        let a = self.drift(self.attention - 1.0, 4.0, 0.08 + 0.25 * sloppy, dt);
-        self.attention = (1.0 + a).clamp(0.4, 1.1);
         self.gap_err = self.drift(self.gap_err, 1.5, 0.35, dt);
         self.dodge_timer = (self.dodge_timer - dt).max(0.0);
         self.fumble_t = (self.fumble_t - dt).max(0.0);
@@ -510,7 +495,7 @@ impl Rival {
         let s = me.track_pos.s;
         let hw = track.half_width_at(s);
 
-        // Traffic: swing out around a slower bike ahead in our lane.
+        // Passing: swing out around a slower bike ahead in our lane.
         let fwd = me.fwd();
         let mut alongside = None;
         let mut ahead_slow = false;
@@ -535,8 +520,7 @@ impl Rival {
         let look = 9.0 + v * 0.55;
         let curv_ahead = track.frame_at(s + look * 1.4).curvature;
         let inside = (curv_ahead * 500.0).clamp(-1.0, 1.0) * hw * 0.55;
-        // Keep right of centre where the oncoming traffic isn't.
-        let mut target_lat = self.lane * hw * 0.4 + inside + self.dodge + 1.0 + self.line_err;
+        let mut target_lat = self.lane * hw * 0.4 + inside + self.dodge + self.line_err;
 
         // Temper: how close the action is, and how much the road invites it.
         let mut closeness: f32 = 0.0;
@@ -598,106 +582,9 @@ impl Rival {
         }
         target_lat = target_lat.clamp(-hw + 1.2, hw - 1.2);
 
-        // Road traffic: find the nearest car in our path and go round it on
-        // the side we picked when we first saw it, or sit behind it.
-        let mut follow_car: Option<f32> = None;
-        self.avoiding = false;
-        // A rider not reading the road far enough ahead reacts late.
-        let horizon_car = (20.0 + v * 3.0) * (0.6 + 0.4 * self.attention);
-        let lat_now = me.track_pos.lateral;
-        let mut nearest = f32::MAX;
-        let mut soonest = f32::MAX;
-        let mut threat = None;
-        for (ci, c) in cars.iter().enumerate() {
-            let d = track.delta_s(s, c.s);
-            let he = c.half_extents();
-            if d < -he.y || d > horizon_car {
-                continue;
-            }
-            // Already alongside and clear of it: we're getting past.
-            if d < he.y + 1.0 && (c.lateral - lat_now).abs() > he.x + 0.5 {
-                continue;
-            }
-            let closing = v - c.speed * c.dir;
-            // Only what we'll reach within a few seconds matters.
-            let ttc = if closing > 0.5 {
-                (d - he.y - 1.0).max(0.0) / closing
-            } else {
-                f32::MAX
-            };
-            if ttc > 3.2 && d > he.y + 3.0 {
-                continue;
-            }
-            // Where we'll be laterally when we get there.
-            let then = lat_now + (target_lat - lat_now) * (d / look).clamp(0.0, 1.0);
-            let reach = he.x + 1.5;
-            let in_path = (c.lateral - then).abs() < reach
-                || (c.lateral - lat_now).abs() < reach
-                || (c.lateral - target_lat).abs() < reach;
-            // The one we'll reach first, not the one nearest now.
-            if in_path && ttc.min(d / v.max(5.0)) < soonest {
-                soonest = ttc.min(d / v.max(5.0));
-                nearest = d;
-                threat = Some((ci, c));
-            }
-        }
-        if let Some((ci, c)) = threat {
-            let he = c.half_extents();
-            let left = c.lateral - he.x - 1.3;
-            let right = c.lateral + he.x + 1.3;
-            // Open if nothing else will be there when we arrive.
-            let t_arrive = nearest / v.max(5.0);
-            let clear = |lat: f32| {
-                lat.abs() < hw - 0.6
-                    && !cars.iter().enumerate().any(|(oi, o)| {
-                        let od = track.delta_s(s, o.s) + o.speed * o.dir * t_arrive;
-                        oi != ci
-                            && (od - nearest).abs() < o.half_extents().y + 10.0
-                            && (o.lateral - lat).abs() < o.half_extents().x + 1.1
-                    })
-            };
-            let lat_of = |sd: f32| if sd < 0.0 { left } else { right };
-            // Our side of it needs no crossing in front; the far side only if
-            // there's time to get across.
-            let near_side = if lat_now < c.lateral { -1.0 } else { 1.0 };
-            let ttc = (nearest - he.y).max(0.0) / (v - c.speed * c.dir).max(1.0);
-            let side = match self.avoid {
-                Some((i, sd)) if i == ci && clear(lat_of(sd)) => Some(sd),
-                _ => {
-                    if clear(lat_of(near_side)) {
-                        Some(near_side)
-                    } else if ttc > 1.6 && clear(lat_of(-near_side)) {
-                        Some(-near_side)
-                    } else if c.dir < 0.0 && lat_of(near_side).abs() < hw - 0.6 {
-                        // Head-on: squeeze past on our side whatever's there.
-                        Some(near_side)
-                    } else {
-                        None
-                    }
-                }
-            };
-            match side {
-                Some(sd) => {
-                    self.avoid = Some((ci, sd));
-                    target_lat = if sd < 0.0 { left } else { right };
-                    self.avoiding = true;
-                    // Still lined up with it close in: slow while we get round.
-                    let overlap = (c.lateral - lat_now).abs() < he.x + 0.7;
-                    if overlap && nearest < 6.0 + v * 0.5 {
-                        follow_car = Some(c.speed * c.dir + 6.0);
-                    }
-                }
-                None => {
-                    self.avoid = None;
-                    follow_car = Some(c.speed * c.dir - 2.0);
-                }
-            }
-        } else {
-            self.avoid = None;
-        }
         self.target_lat = target_lat;
         let max_yaw = (GRIP_ROAD * me.tuning.grip / v.max(1.0)).min(2.4);
-        let want_yaw = if self.avoiding || self.hunting {
+        let want_yaw = if self.hunting {
             // Close quarters: hold an exact lateral on the road. Follow the
             // road's own turn and close the lateral gap at a set rate.
             let f = track.frame_at(s + v * 0.15);
@@ -770,9 +657,6 @@ impl Rival {
         }
         if self.fumble_t > 0.0 {
             target_v = target_v.min(v * 0.8);
-        }
-        if let Some(fv) = follow_car {
-            target_v = target_v.min(fv.max(0.0));
         }
         // Facing the wrong way after a spin: slow right down and turn back.
         let road = track.frame_at(s);
@@ -1008,7 +892,7 @@ mod tests {
                 open: false,
                 balance: 100.0,
             });
-            let c = r.drive(&me, &[&other], &[], None, &track, DT, roll(k));
+            let c = r.drive(&me, &[&other], None, &track, DT, roll(k));
             n += (c.attack || c.kick) as usize;
         }
         n
@@ -1035,7 +919,7 @@ mod tests {
         let mut out = Vec::new();
         let mut start = None;
         for k in 0..(secs / DT) as usize {
-            r.drive(&me, &[&player], &[], Some(&player), &track, DT, roll(k));
+            r.drive(&me, &[&player], Some(&player), &track, DT, roll(k));
             let t = k as f32 * DT;
             match (r.fighting(), start) {
                 (true, None) => start = Some(t),
@@ -1078,7 +962,7 @@ mod tests {
         let mut r = Rival::new(0.0, 0.9, 1.0);
         r.brawler = true;
         for k in 0..(120.0 / DT) as usize {
-            r.drive(&me, &[], &[], None, &track, DT, roll(k));
+            r.drive(&me, &[], None, &track, DT, roll(k));
             assert!(!r.fighting());
         }
         assert!(r.temper < 0.05, "temper {}", r.temper);
@@ -1104,11 +988,12 @@ mod tests {
         let mut r = Rival::new(0.0, 0.9, 0.5);
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         for k in 0..(90.0 / DT) as usize {
-            r.drive(&me, &[], &[], None, &track, DT, roll(k));
+            r.drive(&me, &[], None, &track, DT, roll(k));
             lo = lo.min(r.pace);
             hi = hi.max(r.pace);
         }
-        assert!(lo >= PACE_MIN - 1e-3 && hi <= PACE_MAX + 1e-3);
+        // A push may lift it just past PACE_MAX.
+        assert!(lo >= PACE_MIN - 1e-3 && hi <= PACE_MAX + 0.02 + 1e-3);
         assert!(hi - lo > 0.06, "pace only ranged {lo:.3}..{hi:.3}");
     }
 }

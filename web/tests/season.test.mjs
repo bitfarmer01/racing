@@ -28,12 +28,11 @@ test('winning pays more than losing, and harder fields pay more', () => {
   assert.ok(payout({ place: 1, difficulty: 'easy' }).total < win);
 });
 
-test('knock-offs and near misses are paid and listed', () => {
-  const p = payout({ place: 3, knockoffs: 2, nearMisses: 1 });
-  assert.equal(p.lines.length, 3);
+test('knock-offs are paid and listed', () => {
+  const p = payout({ place: 3, knockoffs: 2 });
+  assert.equal(p.lines.length, 2);
   assert.match(p.lines[0][0], /3rd place/);
   assert.match(p.lines[1][0], /2 knock-offs/);
-  assert.match(p.lines[2][0], /1 near miss$/);
   assert.equal(p.total, p.lines.reduce((t, [, v]) => t + v, 0));
 });
 

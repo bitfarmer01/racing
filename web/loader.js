@@ -477,7 +477,7 @@ function showResults() {
 // Pays out the race once and lists what it paid for.
 let banked = false;
 function showPay(place, h) {
-  const result = { place, knockoffs: h[HUD.KNOCKOFFS], nearMisses: h[HUD.NEAR_MISSES], difficulty };
+  const result = { place, knockoffs: h[HUD.KNOCKOFFS], difficulty };
   if (!banked) {
     banked = true;
     season = bankRace(season, result);

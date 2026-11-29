@@ -7,7 +7,6 @@ use crate::ai::{FightView, Foe, Rival, Style};
 use crate::bike::{wrap_angle, Bike, Controls, Tuning};
 use crate::difficulty::Difficulty;
 use crate::track::{Track, TrackDef};
-use crate::traffic::{circle_vs_car, Traffic, STOP_SECS};
 
 pub const DT: f32 = 1.0 / 120.0;
 pub const COUNTDOWN_SECS: f32 = 3.0;
@@ -56,14 +55,6 @@ pub const LAUNCH_SWEET: (f32, f32) = (0.55, 0.82);
 pub const LAUNCH_SPIN: f32 = 0.92;
 /// Boost for gaining a place.
 const OVERTAKE_BOOST: f32 = 0.05;
-/// Running into a car faster than this puts the rider down.
-const TRAFFIC_CRASH_SPEED: f32 = 9.0;
-/// A rider shoved by a strike goes down against a car at this.
-const SHOVED_CRASH_SPEED: f32 = 3.0;
-/// Near miss: passing a car this close (edge to edge) at this relative speed.
-const NEAR_MISS_GAP: f32 = 1.5;
-const NEAR_MISS_SPEED: f32 = 16.0;
-const NEAR_MISS_BOOST: f32 = 0.08;
 /// Strikes a weapon survives.
 pub const WEAPON_USES: u8 = 6;
 
@@ -233,18 +224,6 @@ pub enum EventKind {
     KnockOff {
         victim: usize,
     },
-    /// This bike ran into a car and went down.
-    TrafficCrash {
-        speed: f32,
-    },
-    /// This bike scraped a car and stayed up.
-    CarScrape {
-        speed: f32,
-    },
-    /// This bike threaded past a car close and fast.
-    NearMiss {
-        oncoming: bool,
-    },
     /// This bike's rider picked up a weapon, taking it off `from`.
     Armed {
         kind: WeaponKind,
@@ -338,7 +317,6 @@ pub struct Racer {
     pub knockdowns: u32,
     pub knockoffs: u32,
     pub parries: u32,
-    pub near_misses: u32,
     pub weapon: Option<Weapon>,
     /// Who struck this rider last, and is still to blame for a fall.
     pub last_hit_by: Option<usize>,
@@ -372,7 +350,6 @@ impl Racer {
             knockdowns: 0,
             knockoffs: 0,
             parries: 0,
-            near_misses: 0,
             weapon: None,
             last_hit_by: None,
         }
@@ -424,7 +401,6 @@ pub struct Race {
     pub bikes: Vec<Bike>,
     pub racers: Vec<Racer>,
     pub rivals: Vec<Option<Rival>>,
-    pub traffic: Traffic,
     pub phase: Phase,
     /// Race clock, seconds since the green light.
     pub clock: f32,
@@ -549,7 +525,6 @@ impl Race {
         for r in rivals.iter_mut().flatten() {
             r.seed(rng.next_u64());
         }
-        let traffic = Traffic::spawn(&track, difficulty.traffic_density(), &mut rng);
         let laps = track.def.laps;
         let base_power = bikes.iter().map(|b| b.tuning.power).collect();
         let mut race = Self {
@@ -557,7 +532,6 @@ impl Race {
             bikes,
             racers,
             rivals,
-            traffic,
             phase: Phase::Countdown { t: 0.0 },
             clock: 0.0,
             laps,
@@ -622,11 +596,8 @@ impl Race {
         }
         self.clock += DT;
         self.mood();
-        self.traffic.step(&self.track, DT, &mut self.rng);
         self.step_bikes(player_input);
         self.contacts();
-        self.traffic_contacts();
-        self.near_misses();
         self.combat();
         self.progress();
         self.rank();
@@ -721,15 +692,7 @@ impl Race {
                 let rival = self.rivals[i].get_or_insert_with(|| Rival::new(0.0, 0.88, 0.0));
                 rival.view = view;
                 rival.guard_skill = guard_skill;
-                let mut c = rival.drive(
-                    &self.bikes[i],
-                    &others,
-                    &self.traffic.cars,
-                    prey,
-                    &self.track,
-                    DT,
-                    roll,
-                );
+                let mut c = rival.drive(&self.bikes[i], &others, prey, &self.track, DT, roll);
                 // Catch-up, set by the difficulty: never decisive.
                 let gap = self.racers[PLAYER].progress - self.racers[i].progress;
                 if i != PLAYER {
@@ -1112,104 +1075,6 @@ impl Race {
         }
     }
 
-    /// Bikes against road traffic: a scrape bounces off, a real hit puts the
-    /// rider over the bonnet and stops the car. A rider shoved into a car by
-    /// a strike goes down far more easily, and the striker gets the credit.
-    fn traffic_contacts(&mut self) {
-        for i in 0..self.bikes.len() {
-            if !self.bikes[i].is_solid() {
-                continue;
-            }
-            for ci in 0..self.traffic.cars.len() {
-                let car = &self.traffic.cars[ci];
-                let b = &self.bikes[i];
-                if b.pos2().distance_squared(car.pos2()) > 36.0 || (b.pos.y - car.pos.y).abs() > 2.0
-                {
-                    continue;
-                }
-                let mut deepest: Option<(Vec2, f32)> = None;
-                for sa in [-1.0, 1.0] {
-                    let p = b.pos2() + b.fwd() * CONTACT_OFFSET * sa;
-                    if let Some((nrm, pen)) = circle_vs_car(car, p, CONTACT_RADIUS) {
-                        if deepest.is_none_or(|(_, d)| pen > d) {
-                            deepest = Some((nrm, pen));
-                        }
-                    }
-                }
-                let Some((nrm, pen)) = deepest else { continue };
-                let car_vel = car.vel();
-                let closing = -(b.vel - car_vel).dot(nrm);
-                let r = &self.racers[i];
-                let shoved_by = r.last_hit_by.filter(|_| r.since_hit < 0.8);
-                let b = &mut self.bikes[i];
-                b.pos.x += nrm.x * pen;
-                b.pos.z += nrm.y * pen;
-                let goes_down = closing > TRAFFIC_CRASH_SPEED
-                    || (shoved_by.is_some() && closing > SHOVED_CRASH_SPEED);
-                if goes_down {
-                    let v = b.vel;
-                    b.crash();
-                    // Over the bonnet: the rider keeps going, the bike stops.
-                    let up = 4.0 + closing * 0.09;
-                    b.rider_vel = glam::Vec3::new(v.x * 0.7, up, v.y * 0.7);
-                    b.vel = car_vel * 0.6 + nrm * 2.0;
-                    let car = &mut self.traffic.cars[ci];
-                    car.stopped = STOP_SECS;
-                    car.speed *= 0.3;
-                    self.racers[i].weapon = None;
-                    self.push(i, EventKind::TrafficCrash { speed: closing });
-                    match shoved_by {
-                        Some(by) if by != i => self.knocked_off(i, by),
-                        _ => {
-                            self.racers[i].knockdowns += 1;
-                            self.push(i, EventKind::Crash);
-                        }
-                    }
-                    break;
-                } else if closing > 0.0 {
-                    b.vel += nrm * closing * 1.3;
-                    b.yaw_rate += nrm.dot(b.right()) * -0.4;
-                    if closing > 1.5 {
-                        self.push(i, EventKind::CarScrape { speed: closing });
-                    }
-                }
-            }
-        }
-    }
-
-    /// The player threading past a car close and fast tops up the boost.
-    fn near_misses(&mut self) {
-        let p = &self.bikes[PLAYER];
-        let riding = p.is_riding();
-        let (ps, plat, pvel) = (p.track_pos.s, p.track_pos.lateral, p.vel);
-        let mut scored = Vec::new();
-        for (ci, car) in self.traffic.cars.iter_mut().enumerate() {
-            let d = self.track.delta_s(car.s, ps);
-            if d.abs() > 30.0 {
-                car.player_side = 0.0;
-                continue;
-            }
-            let side = if d >= 0.0 { 1.0 } else { -1.0 };
-            let passed = car.player_side != 0.0 && side != car.player_side;
-            car.player_side = side;
-            if !passed || !riding || car.near_miss_cd > 0.0 {
-                continue;
-            }
-            let gap = (plat - car.lateral).abs() - car.half_extents().x;
-            let rel = (pvel - car.vel()).length();
-            if (0.0..NEAR_MISS_GAP).contains(&gap) && rel > NEAR_MISS_SPEED {
-                car.near_miss_cd = 3.0;
-                scored.push((ci, car.dir < 0.0));
-            }
-        }
-        for (_, oncoming) in scored {
-            self.racers[PLAYER].near_misses += 1;
-            let b = &mut self.bikes[PLAYER];
-            b.boost = (b.boost + NEAR_MISS_BOOST).min(1.0);
-            self.push(PLAYER, EventKind::NearMiss { oncoming });
-        }
-    }
-
     fn contacts(&mut self) {
         let n = self.bikes.len();
         for i in 0..n {
@@ -1506,7 +1371,7 @@ mod tests {
                 "{}: lap {lap:.1}s = {avg_kmh:.0} km/h",
                 def.name
             );
-            // Traffic, misjudged corners and rival-on-rival fights put a few
+            // Misjudged corners and rival-on-rival fights put a few
             // down; not a pile-up.
             assert!(crashes <= 14, "{}: {crashes} rival crashes", def.name);
             for (i, b) in race.bikes.iter().enumerate().skip(1) {
@@ -1732,15 +1597,7 @@ mod shuffle_probe {
                 let mut t = 0.0;
                 while t < 300.0 {
                     let others: Vec<&Bike> = race.bikes.iter().skip(1).collect();
-                    let c = bot.drive(
-                        &race.bikes[PLAYER],
-                        &others,
-                        &race.traffic.cars,
-                        None,
-                        &race.track,
-                        DT,
-                        0.5,
-                    );
+                    let c = bot.drive(&race.bikes[PLAYER], &others, None, &race.track, DT, 0.5);
                     race.tick(&c);
                     t += DT;
                     for a in 1..n {
@@ -1805,15 +1662,7 @@ mod shuffle_probe {
                 let mut fight_secs = 0.0;
                 while t < 300.0 {
                     let others: Vec<&Bike> = race.bikes.iter().skip(1).collect();
-                    let c = bot.drive(
-                        &race.bikes[PLAYER],
-                        &others,
-                        &race.traffic.cars,
-                        None,
-                        &race.track,
-                        DT,
-                        0.5,
-                    );
+                    let c = bot.drive(&race.bikes[PLAYER], &others, None, &race.track, DT, 0.5);
                     race.tick(&c);
                     t += DT;
                     if race.rivals.iter().flatten().any(|r| r.fighting()) {

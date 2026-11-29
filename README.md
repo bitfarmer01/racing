@@ -60,8 +60,8 @@ Open http://localhost:8000/web/. The built bundles in `web/pkg-webgpu` and
   are drawn anew each race.
 - **Rivals ride like people:** lines wander, steering over-corrects, each
   corner is sized up afresh and sometimes misjudged (too hot, so they run
-  wide, or too timid), attention to traffic comes and goes, and a blow
-  leaves them wobbling. Scrappier riders do all of this more. Form drifts
+  wide, or too timid), attention comes and goes, and a blow leaves them
+  wobbling. Scrappier riders do all of this more. Form drifts
   over a lap or two, and a bike in sight ahead (or one right behind) may
   spark a push: quicker, riskier, with a slingshot boost past on a
   straight. Speed only loosely follows the grid, so quick riders have to
@@ -79,15 +79,15 @@ Open http://localhost:8000/web/. The built bundles in `web/pkg-webgpu` and
   Each decides at its own random rhythm whether to punch, kick, feint (to
   bait your guard) or barge, kicks through a raised guard, goes for you when
   you're open, backs off when hurt and may give up the fight.
-- **Tracks:** each has a wide straight (the road opens out by a lane each
-  side) with striped kickers on its shoulders, and tight hairpins at set
-  points. Hit a kicker at speed and the bike flies for a second or more;
-  line it up straight to land riding.
-- **Traffic:** cars, vans and trucks use the road both ways, two lanes each
-  direction. Touch one at speed and you are thrown over it; a rival shoving
-  you into one counts as their knock-off. Skim past within a metre and a half
-  for a near miss and a sliver of boost (more for oncoming cars). Rivals
-  dodge traffic too, but not always.
+- **Tracks:** each has its own shape. Golden Coast is a long, thin coast
+  road: a kilometre of cliff-top straight, a hairpin, then a twisting run
+  home inland. Alpine Lake loops round the water with a switchback climb of
+  three stacked hairpins and a straight down the west shore. Dusk Canyon is
+  an arrowhead: a diagonal canyon straight, two hairpins and square town
+  corners. Each one's longest straight opens out by a lane each side, with
+  striped kickers on its shoulders. Hit a kicker at speed and the bike flies
+  for a second or more; line it up straight to land riding.
+- **The road is yours:** no traffic, just the eight of you.
 - **Weapons:** some rivals carry a club or a chain: longer reach, harder
   hits, a few uses before it breaks. Knock an armed rider off, or parry their
   swing while bare-handed, and the weapon is yours. Crash and you drop it.
@@ -101,12 +101,11 @@ Open http://localhost:8000/web/. The built bundles in `web/pkg-webgpu` and
 - **Garage:** upgrades are free. Tap one on the menu to fit the next level
   of engine (pull and top speed), handling (grip) or armour (hits cost less
   balance), three levels each; past the top it goes back to stock. Each
-  finish still pays prize money for your place, your knock-offs and your
-  near misses (Hard pays most). Progress is kept in the browser.
+  finish still pays prize money for your place and your knock-offs (Hard
+  pays most). Progress is kept in the browser.
 
 ![Kick and guard](docs/screenshots/combat-poses.jpg)
 
-![Traffic both ways](docs/screenshots/traffic.jpg)
 ![A rider with a club](docs/screenshots/club.jpg)
 
 ## Look
