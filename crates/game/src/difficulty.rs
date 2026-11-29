@@ -89,6 +89,43 @@ impl Difficulty {
         }
     }
 
+    /// Scales how much road traffic there is.
+    pub fn traffic_density(self) -> f32 {
+        match self {
+            Difficulty::Easy => 0.7,
+            Difficulty::Normal => 1.0,
+            Difficulty::Hard => 1.3,
+        }
+    }
+
+    /// Rivals who start the race carrying a weapon.
+    pub fn armed_rivals(self) -> usize {
+        match self {
+            Difficulty::Easy => 1,
+            Difficulty::Normal => 2,
+            Difficulty::Hard => 4,
+        }
+    }
+
+    /// Rivals who come looking for the player rather than just racing.
+    pub fn brawlers(self) -> usize {
+        match self {
+            Difficulty::Easy => 1,
+            Difficulty::Normal => 2,
+            Difficulty::Hard => 4,
+        }
+    }
+
+    /// Scales how fast rivals' tempers rise, how readily they pick a
+    /// fight, and (inversely) how long they cool off after one.
+    pub fn temper_scale(self) -> f32 {
+        match self {
+            Difficulty::Easy => 0.6,
+            Difficulty::Normal => 1.0,
+            Difficulty::Hard => 1.45,
+        }
+    }
+
     /// Power multiplier for a rival `gap` metres behind the player
     /// (negative gap: the rival is ahead). Easy holds the leaders back and
     /// never pushes the stragglers; Hard has no catch-up at all.
@@ -101,13 +138,13 @@ impl Difficulty {
                     1.0
                 }
             }
+            // A gentle, continuous pull toward the player, so the pack
+            // around them keeps closing and opening rather than settling.
             Difficulty::Normal => {
-                if gap > 120.0 {
-                    1.04
-                } else if gap < -160.0 {
-                    0.95
+                if gap > 0.0 {
+                    1.0 + 0.045 * (gap / 180.0).tanh()
                 } else {
-                    1.0
+                    1.0 + 0.05 * (gap / 220.0).tanh()
                 }
             }
             Difficulty::Hard => 1.0,
@@ -134,6 +171,8 @@ mod tests {
         assert!(e.rival_pace() < n.rival_pace() && n.rival_pace() < h.rival_pace());
         assert!(e.rival_guard() < n.rival_guard() && n.rival_guard() < h.rival_guard());
         assert!(e.damage_to_player() < h.damage_to_player());
+        // Harder fields get angrier, quicker.
+        assert!(e.temper_scale() < n.temper_scale() && n.temper_scale() < h.temper_scale());
         // Easy waits for a player far behind; Hard never does.
         assert!(e.catch_up(-300.0) < 1.0);
         assert_eq!(h.catch_up(-300.0), 1.0);

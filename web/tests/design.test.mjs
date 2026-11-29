@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseStyle, applyStyle, canvasPalette, direct, DIRECTION } from '../design.js';
-import { CUE, HUD } from '../hud.js';
+import { CUE, HUD, HUD_LEN } from '../hud.js';
 
 const CSS = '--ink: #14121a; --paper: #f4f1ea; --hot: #ff4d2e; --accent: #ffb347; --accent-rgb: 255, 179, 71;';
 
@@ -27,7 +27,7 @@ test('canvasPalette falls back to the shared palette', () => {
 });
 
 const hud = () => {
-  const h = new Array(23).fill(0);
+  const h = new Array(HUD_LEN).fill(0);
   h[HUD.POSITION] = 3;
   h[HUD.LAPS] = 3;
   h[HUD.BEST_LAP] = 61.25;
@@ -66,10 +66,25 @@ test('harder wall hits flash harder, capped', () => {
 test('combat cues get their words', () => {
   assert.deepEqual(direct({ code: CUE.HIT_LANDED, a: 1, b: 0 }, hud()).toast, ['Kick!', 'best']);
   assert.deepEqual(direct({ code: CUE.HIT_LANDED, a: 0, b: 0 }, hud()).toast, ['Hit!', 'best']);
+  assert.deepEqual(direct({ code: CUE.HIT_LANDED, a: 2, b: 0.9 }, hud()).impact, ['club', 0.9]);
+  assert.deepEqual(direct({ code: CUE.GOT_HIT, a: 3, b: 0.4 }, hud()).impact, ['chain', 0.4]);
+  assert.ok(direct({ code: CUE.GOT_HIT, a: 1, b: 0.9 }, hud()).flash > 0);
+  assert.equal(direct({ code: CUE.GOT_HIT, a: 0, b: 0.3 }, hud()).flash, undefined);
+  assert.deepEqual(direct({ code: CUE.GUARD_BROKEN, a: 1, b: 0 }, hud()).toast, ['Guard broken', 'bad']);
   assert.deepEqual(direct({ code: CUE.PARRIED, a: 0, b: 0 }, hud()).toast, ['Parry!', 'best']);
   assert.deepEqual(direct({ code: CUE.WAS_PARRIED, a: 0, b: 0 }, hud()).toast, ['Parried', 'bad']);
   assert.deepEqual(direct({ code: CUE.GUARDED, a: 0, b: 0 }, hud()).toast, ['Blocked', '']);
   assert.match(direct({ code: CUE.KNOCKOFF, a: 0, b: 0 }, hud()).toast[0], /full boost/);
   assert.deepEqual(direct({ code: CUE.LAUNCH, a: 1, b: 0 }, hud()).toast, ['Perfect start', 'best']);
   assert.deepEqual(direct({ code: CUE.LAUNCH, a: 0, b: 0 }, hud()).toast, ['Wheelspin', 'bad']);
+});
+
+test('traffic, weapons and hunters get their words', () => {
+  assert.deepEqual(direct({ code: CUE.TRAFFIC_CRASH, a: 0, b: 0 }, hud()).toast, ['Wrecked', 'bad']);
+  assert.match(direct({ code: CUE.NEAR_MISS, a: 1, b: 0 }, hud()).toast[0], /oncoming/);
+  assert.deepEqual(direct({ code: CUE.NEAR_MISS, a: 0, b: 0 }, hud()).toast, ['Near miss', 'best']);
+  assert.deepEqual(direct({ code: CUE.ARMED, a: 2, b: 0 }, hud()).toast, ['Chain grabbed', 'best']);
+  assert.deepEqual(direct({ code: CUE.DISARMED, a: 0, b: 0 }, hud()).toast, ['Weapon gone', 'bad']);
+  assert.match(direct({ code: CUE.HUNTED, a: 3, b: 0, name: 'Vex' }, hud()).toast[0], /^Vex is coming/);
+  assert.match(direct({ code: CUE.HUNTED, a: 3, b: 0 }, hud()).toast[0], /^A rival/);
 });

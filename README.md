@@ -54,9 +54,59 @@ Open http://localhost:8000/web/. The built bundles in `web/pkg-webgpu` and
   visits). It changes the field, not your bike: rivals' pace and cornering
   nerve, how often they attack, block and parry, how hard their hits land on
   you, and how much the pack waits for you (Easy) or never does (Hard).
-- **Rivals** race the same physics with their own lines, skill and aggression.
+- **Nothing is scripted:** every race is seeded fresh, and the field runs on
+  continuous, random processes rather than timers or set-pieces. Who is
+  quick, who carries a weapon, who is a hot-head and how each one fights
+  are drawn anew each race.
+- **Rivals ride like people:** lines wander, steering over-corrects, each
+  corner is sized up afresh and sometimes misjudged (too hot, so they run
+  wide, or too timid), attention to traffic comes and goes, and a blow
+  leaves them wobbling. Scrappier riders do all of this more. Form drifts
+  over a lap or two, and a bike in sight ahead (or one right behind) may
+  spark a push: quicker, riskier, with a slingshot boost past on a
+  straight. Speed only loosely follows the grid, so quick riders have to
+  come through the field.
+- **Fights flare up on their own:** each rival has a temper that rises while
+  it rides close to others (more on the wide straight, little in tight
+  bends, more when it is fighting you for a place or on its last lap) and
+  cools when left alone. Every moment there is a chance, growing with that
+  temper, that it turns on someone. How long a fight lasts and how long
+  before the next are drawn at random too. Hitting a rider, barging it or
+  passing it winds it up.
+- **Rivals fight with a style:** bruisers crowd in and throw a lot,
+  counter-punchers hang just outside reach, raise their guard on your wind-up
+  and punish a whiff, rammers barge, and slashers keep a weapon's length away.
+  Each decides at its own random rhythm whether to punch, kick, feint (to
+  bait your guard) or barge, kicks through a raised guard, goes for you when
+  you're open, backs off when hurt and may give up the fight.
+- **Tracks:** each has a wide straight (the road opens out by a lane each
+  side) with striped kickers on its shoulders, and tight hairpins at set
+  points. Hit a kicker at speed and the bike flies for a second or more;
+  line it up straight to land riding.
+- **Traffic:** cars, vans and trucks use the road both ways, two lanes each
+  direction. Touch one at speed and you are thrown over it; a rival shoving
+  you into one counts as their knock-off. Skim past within a metre and a half
+  for a near miss and a sliver of boost (more for oncoming cars). Rivals
+  dodge traffic too, but not always.
+- **Weapons:** some rivals carry a club or a chain: longer reach, harder
+  hits, a few uses before it breaks. Knock an armed rider off, or parry their
+  swing while bare-handed, and the weapon is yours. Crash and you drop it.
+- **Hits land:** blows shove the bike sideways and knock speed off, the
+  rider is rocked back and wobbles, and a blow mid wind-up knocks the swing
+  out of them. A kick smashes through a raised guard. Clubs are slow and
+  heavy, chains quicker with a longer sweep. The heavier the blow, the
+  longer the action freezes and the harder the camera shakes, with an impact
+  frame on big ones, and each of fist, kick, club and chain has its own
+  sound. That goes for blows you take as well as ones you land.
+- **Season:** each finish pays prize money for your place, your knock-offs
+  and your near misses (Hard pays most). Spend it in the garage on the menu:
+  engine (pull and top speed), handling (grip) and armour (hits cost less
+  balance), three levels each. Progress is kept in the browser.
 
 ![Kick and guard](docs/screenshots/combat-poses.jpg)
+
+![Traffic both ways](docs/screenshots/traffic.jpg)
+![A rider with a club](docs/screenshots/club.jpg)
 
 ## Look
 

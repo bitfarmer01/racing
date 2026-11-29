@@ -391,6 +391,55 @@ export class RaceAudio {
     }
   }
 
+  // A struck sound: a body thump plus a texture for what did the hitting.
+  // fist: a short snap; kick: a deep thud; club: a low wooden thunk;
+  // chain: a metallic rattle. weight 0..1 scales loudness and depth.
+  impact(blow = 'fist', weight = 0.5) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const w = Math.max(0, Math.min(1, weight));
+    const shape = {
+      fist: { from: 170, to: 70, secs: 0.09, noise: 0.05, filter: 'highpass', cutoff: 1400, gain: 0.45 },
+      kick: { from: 120, to: 42, secs: 0.17, noise: 0.11, filter: 'lowpass', cutoff: 420, gain: 0.6 },
+      club: { from: 95, to: 36, secs: 0.22, noise: 0.08, filter: 'lowpass', cutoff: 260, gain: 0.65 },
+      chain: { from: 150, to: 60, secs: 0.12, noise: 0.2, filter: 'bandpass', cutoff: 3200, gain: 0.5 },
+    }[blow] || null;
+    if (!shape) return;
+    const loud = shape.gain * (0.55 + 0.45 * w);
+    // Body: a pitch drop, deeper for heavier blows.
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(shape.from * (1.1 - 0.2 * w), t);
+    osc.frequency.exponentialRampToValueAtTime(shape.to, t + shape.secs);
+    g.gain.setValueAtTime(loud, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + shape.secs);
+    osc.connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + shape.secs);
+    // Texture: filtered noise; the chain's comes in a few quick links.
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * shape.noise));
+    const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    const links = blow === 'chain' ? 5 : 1;
+    for (let i = 0; i < len; i++) {
+      const env = 1 - i / len;
+      const rattle = links > 1 ? Math.max(0, Math.sin((i / len) * Math.PI * links)) ** 6 : 1;
+      data[i] = (Math.random() * 2 - 1) * env * rattle;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = shape.filter;
+    filter.frequency.value = shape.cutoff;
+    const ng = this.ctx.createGain();
+    ng.gain.value = loud * 0.8;
+    src.connect(filter).connect(ng).connect(this.master);
+    src.start(t);
+    // A club's knock: one hard click on top.
+    if (blow === 'club') this.blip(230, 0.03, 'square', loud * 0.35);
+  }
+
   crash() {
     if (!this.ctx) return;
     // Filtered noise burst reads as a skid-and-impact far better than a tone.
