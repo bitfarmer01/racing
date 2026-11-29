@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  freshSeason, loadSeason, saveSeason, payout, bankRace, nextCost, buy, money, COSTS, MAX_LEVEL, UPGRADES,
+  freshSeason, loadSeason, saveSeason, payout, bankRace, fit, money, MAX_LEVEL, UPGRADES,
 } from '../season.js';
 
 test('a broken or missing save starts a fresh season', () => {
@@ -45,17 +45,16 @@ test('banking a race adds the purse and counts the win', () => {
   assert.equal(bankRace(s, { place: 4 }).wins, 1);
 });
 
-test('upgrades cost cash, climb one level at a time and stop at the top', () => {
-  let s = { ...freshSeason(), cash: COSTS.reduce((a, b) => a + b, 0) };
-  assert.equal(buy({ ...s, cash: 10 }, 'engine'), null, 'too poor');
-  for (let i = 0; i < MAX_LEVEL; i++) {
-    assert.equal(nextCost(s, 'engine'), COSTS[i]);
-    s = buy(s, 'engine');
-  }
-  assert.equal(s.engine, MAX_LEVEL);
+test('upgrades are free, climb one level a tap and cycle back to stock', () => {
+  let s = freshSeason();
   assert.equal(s.cash, 0);
-  assert.equal(nextCost(s, 'engine'), null);
-  assert.equal(buy({ ...s, cash: 1e6 }, 'engine'), null, 'maxed');
+  for (let i = 1; i <= MAX_LEVEL; i++) {
+    s = fit(s, 'engine');
+    assert.equal(s.engine, i);
+    assert.equal(s.cash, 0, 'no cash spent');
+  }
+  assert.equal(fit(s, 'engine').engine, 0, 'past the top goes back to stock');
+  assert.equal(fit(s, 'handling').engine, MAX_LEVEL, 'other upgrades untouched');
   assert.deepEqual(UPGRADES.map((u) => u.key), ['engine', 'handling', 'armour']);
 });
 
