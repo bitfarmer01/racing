@@ -1,0 +1,17 @@
+{
+  "name": "racing-gfx",
+  "private": true,
+  "type": "module",
+  "description": "The game's three.js renderer. src/ is bundled by build.mjs into gfx.bundle.js, which is committed so the page runs without a build.",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "n8ao": "2.1.0",
+    "postprocessing": "6.39.6",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.2"
+  }
+}
