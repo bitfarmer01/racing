@@ -507,7 +507,7 @@ mod three_shell {
                 state: Vec::with_capacity(4096),
                 world_version: 1,
             };
-            sim.show(&def.slug.to_owned());
+            sim.show(def.slug);
             sim
         }
 

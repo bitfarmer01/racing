@@ -300,12 +300,7 @@ mod tests {
                 "ranges cover every index"
             );
             assert!(w.vertices.iter().all(|v| v.is_finite()));
-            eprintln!(
-                "{}: {} verts, {} tris",
-                def.name,
-                nv,
-                w.indices.len() / 3
-            );
+            eprintln!("{}: {} verts, {} tris", def.name, nv, w.indices.len() / 3);
         }
     }
 
