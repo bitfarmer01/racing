@@ -193,7 +193,7 @@ float rockW = smoothstep(0.22, 0.42, slope + (nz - 0.5) * 0.25);
 float beach = 1.0 - smoothstep(1.2, 4.5, wp.y - uWater + (nz - 0.5) * 3.0);
 beach *= (1.0 - rockW) * (1.0 - near);
 float snow = uSnowLine > 0.0
-  ? smoothstep(uSnowLine - 20.0, uSnowLine + 10.0, wp.y + (nz - 0.5) * 40.0) * (1.0 - smoothstep(0.3, 0.55, slope))
+  ? smoothstep(uSnowLine - 20.0, uSnowLine + 10.0, wp.y + (nz - 0.5) * 40.0) * (1.0 - smoothstep(0.22, 0.42, slope + (nz - 0.5) * 0.2))
   : 0.0;
 
 // Texture scales: near detail and a coarse layer far away.

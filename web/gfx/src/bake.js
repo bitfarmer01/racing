@@ -201,7 +201,7 @@ float H(vec2 uv) {
 }
 vec4 C(vec2 uv, float h) {
   float sparkle = step(0.992, hash12(floor(uv * 1024.0)));
-  vec3 c = mix(vec3(0.70, 0.76, 0.86), vec3(0.93, 0.95, 0.98), smoothstep(0.2, 0.8, h));
+  vec3 c = mix(vec3(0.58, 0.64, 0.74), vec3(0.82, 0.85, 0.9), smoothstep(0.2, 0.8, h));
   return vec4(c, mix(0.55, 0.12, sparkle));
 }`,
   },

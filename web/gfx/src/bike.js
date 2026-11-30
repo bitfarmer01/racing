@@ -576,7 +576,9 @@ function swingarm() {
 function torso() {
   const p = new Parts();
   // Pelvis and back in a racing crouch.
-  p.add('leather', ball(V(0, 1.03, 0.2), 0.15, 0.1, 0.125, 24, 16));
+  // Pelvis wide enough to swallow the hip joints, so the thighs grow out
+  // of it rather than meeting it as separate balls.
+  p.add('leather', ball(V(0, 1.02, 0.2), 0.185, 0.105, 0.14, 28, 18));
   p.add(
     'leather',
     loft(
@@ -606,35 +608,61 @@ function torso() {
 function helmet() {
   // Built around the head centre at the origin, facing -z.
   const p = new Parts();
-  p.add('helmet', ball(V(0, 0, 0.005), 0.138, 0.145, 0.16, 40, 28));
+  p.add('helmet', ball(V(0, 0, 0.0), 0.128, 0.142, 0.162, 48, 32));
+  // Fuller lower back of the shell, where it wraps the skull.
+  p.add('helmet', ball(V(0, -0.03, 0.035), 0.122, 0.112, 0.13, 32, 20));
   // Chin bar wraps under the visor.
   p.add(
     'helmet',
     loft([SP(V(0, -0.085, -0.03), 0.112, 0.06, 2.4), SP(V(0, -0.082, -0.12), 0.095, 0.055, 2.4), SP(V(0, -0.07, -0.165), 0.055, 0.04, 2.0)], 28),
   );
   // Visor: a wide curved shield over the eye port.
-  const visor = new THREE.SphereGeometry(1, 40, 16, Math.PI * 0.62, Math.PI * 0.76, Math.PI * 0.36, Math.PI * 0.2);
-  visor.scale(0.146, 0.152, 0.166);
-  visor.translate(0, 0.0, 0.0);
+  // Centred on phi = 1.5 pi, which three's sphere puts at -z (forward).
+  const phi0 = Math.PI * 1.12;
+  const phiL = Math.PI * 0.76;
+  const th0 = Math.PI * 0.36;
+  const thL = Math.PI * 0.2;
+  const visor = new THREE.SphereGeometry(1, 40, 16, phi0, phiL, th0, thL);
+  const VS = V(0.136, 0.15, 0.172);
+  visor.scale(VS.x, VS.y, VS.z);
   p.add('visor', visor);
+  // Rubber gasket round the eye port, just proud of the shell.
+  const at = (ph, th, k = 1.0) => V(-Math.cos(ph) * Math.sin(th) * VS.x * k, Math.cos(th) * VS.y * k, Math.sin(ph) * Math.sin(th) * VS.z * k);
+  const rim = [];
+  const N = 28;
+  for (let i = 0; i <= N; i++) rim.push(at(phi0 + (phiL * i) / N, th0 - 0.02, 0.995));
+  for (let i = 1; i <= 6; i++) rim.push(at(phi0 + phiL + 0.015, th0 + (thL * i) / 6, 0.995));
+  for (let i = N - 1; i >= 0; i--) rim.push(at(phi0 + (phiL * i) / N, th0 + thL + 0.03, 0.995));
+  for (let i = 5; i >= 0; i--) rim.push(at(phi0 - 0.015, th0 + (thL * i) / 6, 0.995));
+  p.add('dark', tubeAlong(rim, 0.0055, 6));
   // Visor pivot plates.
-  for (const x of [-1, 1]) p.add('dark', ball(V(0.137 * x, 0.0, -0.035), 0.008, 0.022, 0.022, 12, 8));
+  for (const x of [-1, 1]) p.add('dark', ball(V(0.128 * x, -0.005, -0.04), 0.009, 0.024, 0.024, 12, 8));
   // Rear spoiler and top vents.
   p.add('dark', loft([SP(V(0, 0.1, 0.1), 0.06, 0.01, 2.4), SP(V(0, 0.085, 0.175), 0.075, 0.013, 2.4)], 16));
-  for (const x of [-0.04, 0.04]) p.add('dark', rbox(V(x, 0.134, -0.055), 0.012, 0.006, 0.026, 0.005));
+  for (const x of [-0.04, 0.04]) p.add('dark', rbox(V(x, 0.132, -0.05), 0.009, 0.004, 0.02, 0.003));
   // Chin vent.
-  p.add('dark', rbox(V(0, -0.085, -0.162), 0.025, 0.012, 0.012, 0.005));
+  p.add('dark', rbox(V(0, -0.088, -0.152), 0.022, 0.008, 0.008, 0.004));
   // Neck roll and base trim.
   p.add('dark', ball(V(0, -0.12, 0.04), 0.1, 0.03, 0.11, 24, 8));
   return p;
 }
 
 // Limb segments are built along +y from 0 to 1 and stretched to length.
-function limb(r0, r1, slot, extra) {
+// `profile` lists [y, half-width (x), half-depth (z)] down the limb, so
+// thighs, calves and forearms get their muscle shape, not a straight tube.
+function limb(r0, r1, slot, extra, profile = null, len = 0.4, joint = 1) {
   const p = new Parts();
-  p.add(slot, loft([SP(V(0, 0, 0), r0, r0 * 0.92, 2), SP(V(0, 0.5, 0), (r0 + r1) * 0.52, (r0 + r1) * 0.47, 2), SP(V(0, 1, 0), r1, r1 * 0.92, 2)], 18, { side: V(1, 0, 0) }));
-  // Joints: soft caps so elbows and knees read as round.
-  p.add(slot, ball(V(0, 0, 0), r0, r0, r0, 16, 10));
+  const prof = profile || [
+    [0, r0, r0 * 0.92],
+    [0.5, (r0 + r1) * 0.52, (r0 + r1) * 0.47],
+    [1, r1, r1 * 0.92],
+  ];
+  p.add(slot, loft(prof.map(([y, w, h]) => SP(V(0, y, 0), w, h, 2.15)), 22, { side: V(1, 0, 0) }));
+  // A soft joint cap so elbows and knees stay round when bent.
+  // The mesh is stretched to `len` along y, so divide that back out here
+  // to keep the joint a sphere once posed.
+  const rj = (prof[0][1] + prof[0][2]) * 0.48 * joint;
+  p.add(slot, ball(V(0, 0, 0), rj, rj / len, rj, 20, 12));
   if (extra) extra(p);
   return p;
 }
@@ -692,8 +720,75 @@ const HELMET_GRAPHIC = /* glsl */ `
   float s = q.y - 0.25 * sin(atan(q.x, q.z) * 1.0) ;
   float band = 1.0 - smoothstep(0.08, 0.1, abs(s - 0.05));
   float crown = (1.0 - smoothstep(0.08, 0.1, abs(q.x))) * step(0.2, q.y);
-  diffuseColor.rgb = mix(diffuseColor.rgb, uAccent, max(band, crown));
+  diffuseColor.rgb = mix(diffuseColor.rgb, uPaint, max(band, crown));
 }`;
+
+// Race-suit panels on the leathers: each rider mesh carries a part id, and
+// the panel layout is drawn in that part's own space, so the edges stay
+// crisp however coarse the mesh is. Base colour is the rider's leathers,
+// with black under the arms, inner legs and belly, and stripes in the
+// bike's paint along the tops of the arms and the outsides of the legs.
+const SUIT = /* glsl */ `
+{
+  vec3 tex = diffuseColor.rgb / max(diffuse, vec3(0.002));
+  vec3 q = vObjPos;
+  float part = floor(vSuitPart + 0.5);
+  float blk = 0.0;
+  float acc = 0.0;
+  float pipe = 0.0;
+  if (part == 1.0) {
+    // Torso: the back runs from the hips (z 0.27) up to the neck (z -0.25).
+    float yc = 1.0 + (0.27 - q.z) * 0.615;
+    float dy = q.y - yc;
+    blk = 1.0 - smoothstep(-0.05, -0.03, dy);
+    float ax = abs(q.x);
+    float chev = abs(ax - 0.075 - (q.z + 0.25) * 0.13);
+    acc = (1.0 - smoothstep(0.016, 0.02, chev)) * step(-0.02, dy);
+    pipe = (1.0 - smoothstep(0.002, 0.004, abs(dy + 0.04)));
+  } else if (part >= 2.0 && part <= 5.0) {
+    float top = abs(atan(q.x, q.z));
+    if (part < 4.0) {
+      blk = smoothstep(1.75, 1.95, top);
+      acc = 1.0 - smoothstep(0.34, 0.42, top);
+      if (part == 3.0) acc *= 1.0 - smoothstep(0.55, 0.6, q.y);
+      pipe = 1.0 - smoothstep(0.03, 0.06, abs(top - 0.47));
+    } else if (part == 4.0) {
+      blk = smoothstep(1.95, 2.15, top);
+      acc = (1.0 - smoothstep(0.42, 0.5, top)) * smoothstep(0.1, 0.14, q.y) * (1.0 - smoothstep(0.84, 0.86, q.y));
+      pipe = (1.0 - smoothstep(0.03, 0.06, abs(top - 0.56))) * smoothstep(0.1, 0.14, q.y);
+    } else {
+      blk = smoothstep(1.95, 2.15, top);
+      acc = (1.0 - smoothstep(0.55, 0.65, top)) * (1.0 - smoothstep(0.32, 0.36, q.y));
+    }
+  }
+  // Joint spheres (below the limb's start) stay plain, so knees and
+  // elbows read as part of the limb rather than separate balls.
+  if (part >= 2.0 && part <= 5.0) {
+    float j = smoothstep(-0.01, 0.03, q.y);
+    acc *= j;
+    pipe *= j;
+  }
+  vec3 col = mix(diffuse, vec3(0.02), blk);
+  col = mix(col, uPaint, acc * (1.0 - blk));
+  col = mix(col, vec3(0.85), pipe * (1.0 - blk) * (1.0 - acc) * 0.8);
+  diffuseColor.rgb = tex * col;
+}`;
+
+function suitPatch(m, u) {
+  return patch(
+    m,
+    (shader) => {
+      shader.uniforms.uPaint = u.uPaint;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float suitPart;\nvarying float vSuitPart;\nvarying vec3 vSuitPos;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSuitPart = suitPart;\nvSuitPos = position;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vSuitPart;\nvarying vec3 vSuitPos;\nuniform vec3 uPaint;')
+        .replace('#include <alphamap_fragment>', `${SUIT.replace('vec3 q = vObjPos;', 'vec3 q = vSuitPos;')}\n#include <alphamap_fragment>`);
+    },
+    'suit',
+  );
+}
 
 function ghostPatch(m, u, key) {
   return patch(
@@ -721,11 +816,12 @@ function objPosPatch(m, u, key, body) {
     m,
     (shader) => {
       shader.uniforms.uAccent = u.uAccent;
+      shader.uniforms.uPaint = u.uPaint;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vObjPos;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObjPos = position;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vObjPos;\nuniform vec3 uAccent;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vObjPos;\nuniform vec3 uAccent;\nuniform vec3 uPaint;')
         .replace('#include <map_fragment>', `#include <map_fragment>\n${body}`);
     },
     key,
@@ -738,6 +834,7 @@ function bikeMaterials(tex) {
   const u = {
     uGhost: { value: 0 },
     uAccent: { value: new THREE.Color(1, 1, 1) },
+    uPaint: { value: new THREE.Color(1, 0, 0) },
   };
   const M = {};
   const g = (key, m) => {
@@ -789,10 +886,10 @@ function bikeMaterials(tex) {
     packed(new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0, sheen: 0.5, sheenRoughness: 0.45, sheenColor: 0x5a5a5a, clearcoat: 0.25, clearcoatRoughness: 0.35 }), {
       color: tex.leather.color,
       normal: tex.leather.normal,
-      scale: 5,
-      normalScale: 0.8,
+      scale: 9,
+      normalScale: 0.5,
     });
-  g('leather', leather());
+  g('leather', suitPatch(leather(), u));
   g('accent', leather());
   g('stretch', packed(new THREE.MeshStandardMaterial({ color: 0x1a1a1c, roughness: 0.9 }), { color: tex.leather.color, normal: tex.leather.normal, scale: 14 }));
   g('glove', packed(new THREE.MeshPhysicalMaterial({ color: 0x2a2a2c, roughness: 0.7, sheen: 0.4, sheenColor: 0x666666 }), { color: tex.leather.color, normal: tex.leather.normal, scale: 8 }));
@@ -809,8 +906,15 @@ function bikeMaterials(tex) {
   return { M, u };
 }
 
+// Which part of the rider a mesh is, for the suit's panel layout.
+const SUIT_PART = { torso: 1, upperArm: 2, forearm: 3, thigh: 4, shin: 5, shoulder: 6 };
+
 function meshOf(parts, M, name) {
   const { geometry, slots } = parts.build(M);
+  if (!geometry.attributes.suitPart) {
+    const id = SUIT_PART[name] || 0;
+    geometry.setAttribute('suitPart', new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count).fill(id), 1));
+  }
   const mesh = new THREE.Mesh(geometry, slots);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -831,17 +935,29 @@ function shared() {
     rear: wheel(REAR_AXLE, false),
     torso: torso(),
     helmet: helmet(),
-    upperArm: limb(0.058, 0.05, 'leather', (p) => p.add('pad', ball(V(0, 0.95, 0.03), 0.04, 0.06, 0.03, 12, 8))),
-    forearm: limb(0.05, 0.038, 'leather', (p) => p.add('pad', loft([SP(V(0, 0.2, 0.035), 0.03, 0.01, 3), SP(V(0, 0.7, 0.03), 0.026, 0.01, 3)], 10))),
-    thigh: limb(0.088, 0.064, 'leather', (p) => p.add('accent', loft([SP(V(0.0, 0.3, 0.0), 0.091, 0.07, 2.2), SP(V(0, 0.6, 0), 0.08, 0.06, 2.2)], 18, { caps: false }))),
-    shin: limb(0.064, 0.05, 'leather', (p) => p.add('slider', ball(V(0.055, 0.02, -0.02), 0.028, 0.05, 0.055, 12, 8))),
+    // Profiles: [along the limb, half-width, half-depth] in metres.
+    upperArm: limb(0.056, 0.047, 'leather', (p) => {
+      // Elbow armour on the back of the arm.
+      p.add('pad', ball(V(0, 0.95, 0.035), 0.036, 0.07, 0.026, 14, 8));
+    }, [[0, 0.06, 0.055], [0.25, 0.058, 0.06], [0.55, 0.055, 0.058], [0.85, 0.046, 0.046], [1, 0.044, 0.043]], UPPER_ARM),
+    forearm: limb(0.046, 0.033, 'leather', (p) => {
+      p.add('pad', loft([SP(V(0, 0.16, 0.042), 0.026, 0.008, 3), SP(V(0, 0.62, 0.032), 0.022, 0.008, 3)], 10));
+    }, [[0, 0.046, 0.045], [0.18, 0.05, 0.048], [0.45, 0.043, 0.04], [0.8, 0.034, 0.031], [1, 0.032, 0.028]], FOREARM),
+    thigh: limb(0.09, 0.06, 'leather', (p) => {
+      // Accordion stretch panel over the knee.
+      p.add('stretch', loft([SP(V(0, 0.86, 0.0), 0.067, 0.064, 2.2), SP(V(0, 0.99, 0), 0.062, 0.058, 2.2)], 20, { caps: false }));
+    }, [[0, 0.095, 0.09], [0.18, 0.1, 0.095], [0.45, 0.092, 0.088], [0.75, 0.074, 0.07], [1, 0.06, 0.058]], THIGH, 0.72),
+    shin: limb(0.058, 0.045, 'leather', (p) => {
+      // Knee slider: a hard puck on the outside of the knee.
+      p.add('slider', ball(V(0, 0.07, 0.06), 0.042, 0.09, 0.014, 16, 8));
+    }, [[0, 0.06, 0.058], [0.22, 0.058, 0.062], [0.4, 0.054, 0.06], [0.7, 0.045, 0.045], [1, 0.042, 0.04]], SHIN),
     glove: glove(),
     boot: boot(),
     club: club(),
     shoulder: (() => {
       const p = new Parts();
       // A leather shoulder with a low armour cap over its top.
-      p.add('leather', ball(V(0, -0.005, 0), 0.06, 0.058, 0.066, 18, 12));
+      p.add('leather', ball(V(0, -0.008, 0), 0.054, 0.052, 0.06, 18, 12));
       const cap = new THREE.SphereGeometry(1, 18, 8, 0, Math.PI * 2, 0, Math.PI * 0.42);
       cap.scale(0.066, 0.05, 0.072);
       cap.translate(0, 0.012, 0);
@@ -976,9 +1092,10 @@ class Bike {
     M.paint.color.setRGB(paint[0], paint[1], paint[2]);
     M.helmet.color.setRGB(0.85, 0.85, 0.85);
     this.u.uAccent.value.setRGB(leathers[0], leathers[1], leathers[2]);
+    this.u.uPaint.value.setRGB(paint[0], paint[1], paint[2]);
     M.leather.color.setRGB(leathers[0], leathers[1], leathers[2]);
     M.accent.color.setRGB(paint[0], paint[1], paint[2]);
-    M.slider.color.setRGB(paint[0] * 0.5 + 0.5, paint[1] * 0.5 + 0.5, paint[2] * 0.5 + 0.5);
+    M.slider.color.setRGB(paint[0] * 0.8, paint[1] * 0.8, paint[2] * 0.8);
   }
 
   update(f, o) {
