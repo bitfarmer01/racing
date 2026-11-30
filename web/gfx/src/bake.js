@@ -421,21 +421,23 @@ vec4 card(vec2 uv) {
   vec2 p = uv * 2.0 - 1.0;
   float a = 0.0;
   vec3 col = vec3(0.0);
-  for (int i = 0; i < 22; i++) {
+  for (int i = 0; i < 72; i++) {
     float fi = float(i);
     vec3 r = hash32(vec2(fi, 3.0));
     float ang = r.x * 6.2831;
-    float dist = sqrt(r.y) * 0.62;
+    float dist = sqrt(r.y) * 0.74;
     vec2 c = vec2(cos(ang), sin(ang)) * dist;
     float rot = ang + (r.z - 0.5) * 1.2;
     vec2 d = p - c;
     d = mat2(cos(rot), -sin(rot), sin(rot), cos(rot)) * d;
-    float len = 0.2 + r.z * 0.1;
+    float len = 0.085 + r.z * 0.05;
     float e = (d.x / len) * (d.x / len) + (d.y / (len * 0.45)) * (d.y / (len * 0.45));
     float leaf = 1.0 - smoothstep(0.85, 1.0, e);
     float vein = 1.0 - smoothstep(0.0, 0.012, abs(d.y));
     if (leaf > 0.01) {
+      // Leaves deeper in the cluster sit in shade and read darker.
       vec3 lc = mix(vec3(0.05, 0.12, 0.03), vec3(0.16, 0.26, 0.06), r.y);
+      lc *= 0.7 + 0.3 * fi / 72.0;
       lc *= 0.75 + 0.35 * (d.x / len * 0.5 + 0.5);
       lc = mix(lc, lc * 1.4, vein * 0.5);
       col = mix(col, lc, leaf);

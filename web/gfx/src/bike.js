@@ -578,7 +578,7 @@ function torso() {
   // Pelvis and back in a racing crouch.
   // Pelvis wide enough to swallow the hip joints, so the thighs grow out
   // of it rather than meeting it as separate balls.
-  p.add('leather', ball(V(0, 1.02, 0.2), 0.185, 0.105, 0.14, 28, 18));
+  p.add('leather', ball(V(0, 1.01, 0.2), 0.17, 0.1, 0.135, 28, 18));
   p.add(
     'leather',
     loft(
@@ -745,6 +745,11 @@ const SUIT = /* glsl */ `
     float chev = abs(ax - 0.075 - (q.z + 0.25) * 0.13);
     acc = (1.0 - smoothstep(0.016, 0.02, chev)) * step(-0.02, dy);
     pipe = (1.0 - smoothstep(0.002, 0.004, abs(dy + 0.04)));
+    // Seat and hips: a dark panel with a team-colour band across the top,
+    // so the rider's backside doesn't read as one big white egg.
+    float hip = smoothstep(0.06, 0.11, q.z);
+    blk = max(blk, hip * (1.0 - smoothstep(1.085, 1.1, q.y)));
+    acc = max(acc * (1.0 - hip), hip * (smoothstep(1.095, 1.1, q.y) - smoothstep(1.125, 1.13, q.y)));
   } else if (part >= 2.0 && part <= 5.0) {
     float top = abs(atan(q.x, q.z));
     if (part < 4.0) {

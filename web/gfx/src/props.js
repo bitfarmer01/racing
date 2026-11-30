@@ -558,7 +558,7 @@ function broadleafParts() {
   ];
   const centre = new THREE.Vector3(0, 4.6, 0);
   for (const [cx, cy, cz, sx, sy, sz] of clusters) {
-    const n = Math.round(sx * sy * sz * 4.5);
+    const n = Math.round(sx * sy * sz * 6.5);
     for (let k = 0; k < n; k++) {
       // Points biased to the cluster's surface.
       const u = r() * 2 - 1;
@@ -569,7 +569,7 @@ function broadleafParts() {
       const out = p.clone().sub(new THREE.Vector3(cx, cy, cz)).normalize();
       const dir = out.clone().add(new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(1.2)).normalize();
       const side = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(r() - 0.5, 1, r() - 0.5)).normalize();
-      const size = 1.1 + r() * 0.6;
+      const size = 1.0 + r() * 0.5;
       const g = card(p.clone().addScaledVector(dir, -size * 0.5), dir, side, size, size, 0.05, centre, 1);
       parts.push([sway(g, 7, 1.5), 1]);
     }

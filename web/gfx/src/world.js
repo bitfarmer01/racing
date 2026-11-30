@@ -684,5 +684,6 @@ export function setWorldTheme(theme) {
   WORLD_UNIFORMS.uTrackLength.value = theme[T.LENGTH];
   WORLD_UNIFORMS.uGridStart.value = theme[T.LENGTH];
   // The alpine circuit has just had a shower: damp road, standing water.
-  WORLD_UNIFORMS.uWet.value = theme[T.LANDFORM] === 1 ? 0.6 : 0;
+  // Damp, not soaked: a soaked road turns the low sun into one blown-out sheet.
+  WORLD_UNIFORMS.uWet.value = theme[T.LANDFORM] === 1 ? 0.18 : 0;
 }
