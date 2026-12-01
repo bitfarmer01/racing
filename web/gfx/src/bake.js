@@ -320,9 +320,11 @@ float H(vec2 uv) {
   return 0.8 - groove * 0.7 + scuff;
 }
 vec4 C(vec2 uv, float h) {
-  // Scrubbed shoulders are greyer and rougher than the crown.
+  // Scrubbed shoulders are greyer and rougher than the crown. Real rubber
+  // is not black: dusty and scrubbed it sits around 5 to 9 percent, and any
+  // darker the tyres sink into dark asphalt and shade and seem to vanish.
   float x = abs(uv.x - 0.5);
-  vec3 c = mix(vec3(0.016), vec3(0.03), smoothstep(0.2, 0.45, x));
+  vec3 c = mix(vec3(0.055), vec3(0.085), smoothstep(0.2, 0.45, x));
   return vec4(c, mix(0.62, 0.85, smoothstep(0.25, 0.45, x)));
 }`,
   },
