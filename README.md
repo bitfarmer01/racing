@@ -1,8 +1,9 @@
 # racing
 
 A 3D motorcycle combat racer for the browser: eight riders, three laps,
-three tracks, boost, slipstream and fists. Rust and wgpu compiled to
-WebAssembly, rendered through WebGPU with a WebGL2 fallback.
+three tracks, boost, slipstream and fists. The race runs in Rust compiled
+to WebAssembly; three.js draws it, with the original wgpu renderer (WebGPU
+or WebGL2) kept as a fallback.
 
 ![Alpine Lake](docs/screenshots/alpine-lake.jpg)
 
@@ -12,9 +13,11 @@ WebAssembly, rendered through WebGPU with a WebGL2 fallback.
 python3 -m http.server
 ```
 
-Open http://localhost:8000/web/. The built bundles in `web/pkg-webgpu` and
-`web/pkg-webgl2` are committed, so no build is needed to play. Add
-`?backend=webgl2` to force the fallback renderer.
+Open http://localhost:8000/web/. The built bundles (`web/pkg-three`,
+`web/pkg-webgpu`, `web/pkg-webgl2` and `web/gfx/gfx.bundle.js`) are
+committed, so no build is needed to play. Add `?renderer=classic` for the
+original wgpu renderer, `?backend=webgl2` to force its WebGL2 path, and
+`?quality=low` for the lighter three.js path phones get by default.
 
 | Action | Keyboard | Gamepad |
 |---|---|---|
@@ -110,6 +113,17 @@ Open http://localhost:8000/web/. The built bundles in `web/pkg-webgpu` and
 
 ## Look
 
+The three.js renderer (`web/gfx`) works from physically based materials
+throughout: a sky dome that also lights the scene (image-based light baked
+from it per circuit), a sun with soft shadows that follow the camera, height haze, and
+surfaces (asphalt, grass, rock, sand, snow, gravel, leather, tyre rubber,
+brushed and anodised metal) generated as tileable colour, normal and
+roughness maps on the GPU at load. Bikes and riders are modelled in code:
+full-face helmets with visors and team-colour graphics, race leathers with
+panels in each bike's paint, knee sliders and elbow pads. The post stack is
+ambient occlusion (N8AO), motion blur, bloom, AgX tone mapping and a
+per-circuit colour grade, plus the game's own ink outlines and speed lines.
+
 One palette and one list of race events drive the scene, the post finish
 and the HUD: ink outlines drawn from the depth buffer, anime-style impact
 frames on hits and crashes, inked speed lines while boosting, per-track
@@ -127,7 +141,12 @@ minimap. See [docs/design-system.md](docs/design-system.md).
 - `crates/runtime` — the session the browser and native tools share: fixed
   120 Hz simulation with interpolation, chase camera, effects, HUD snapshot;
   `shot` renders screenshots and frame-time benches natively
-- `crates/web` — wasm-bindgen entry points for the page
+- `crates/web` — wasm-bindgen entry points for the page; with the `three`
+  feature it exports the simulation alone, handing the three.js renderer
+  one flat array per frame (camera, bikes, particles) and the static world
+  once per circuit
+- `web/gfx` — the three.js renderer; `src/` is bundled into
+  `gfx.bundle.js` by `node build.mjs` (run `npm ci` there first)
 - `web/` — page, loader, HUD, menus, audio; `design.js` holds the page's
   half of the design system (tokens and the cue direction table)
 
@@ -160,3 +179,25 @@ in uniform control flow (Chrome's rule), a clean GLSL ES 3.0 translation for
 WebGL2, and render-target formats every WebGPU browser must support. It
 runs as part of `cargo test --workspace`. It is not a real browser: open
 the page with the console showing after shader changes.
+
+The three.js renderer's shaders are compiled by the browser alone, so
+`web/tests/gfx.chrome.test.mjs` runs the page in real Chrome: every circuit,
+a race started and left running, and it fails on any shader error, WebGL
+error, uncaught exception or console warning, or a blank frame. It needs a
+Chrome binary (software GL is enough) and is skipped without one:
+
+```
+(cd web && CHROME=/path/to/chrome npm test)
+```
+
+## Credits
+
+Third-party code in the three.js renderer, bundled into
+`web/gfx/gfx.bundle.js`:
+
+- [three.js](https://github.com/mrdoob/three.js) 0.187.0, MIT
+- [postprocessing](https://github.com/pmndrs/postprocessing) 6.39.6, Zlib
+- [N8AO](https://github.com/N8python/n8ao) 2.1.0, ISC
+
+Every texture, model and sky is generated in code in this repository, so
+there are no third-party art assets.

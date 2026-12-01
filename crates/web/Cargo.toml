@@ -9,9 +9,13 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["webgpu"]
-# One wasm bundle per GPU backend; web/loader.js picks one at load time.
-webgpu = ["wgpu/webgpu"]
-webgl2 = ["wgpu/webgl"]
+# One wasm bundle per GPU backend for the classic Rust renderer
+# (`?renderer=classic`); web/loader.js picks one at load time.
+webgpu = ["dep:wgpu", "wgpu/webgpu"]
+webgl2 = ["dep:wgpu", "wgpu/webgl"]
+# The default: simulation only. The browser draws with three.js (web/gfx/)
+# from the arrays in `export`.
+three = []
 
 [dependencies]
 game = { path = "../game" }
@@ -23,4 +27,4 @@ wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 console_error_panic_hook = "0.1"
 web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
-wgpu = { version = "25", default-features = false, features = ["wgsl"] }
+wgpu = { version = "25", default-features = false, features = ["wgsl"], optional = true }

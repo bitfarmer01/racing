@@ -17,6 +17,7 @@ let canvasEl = $('game');
 
 function replaceCanvas() {
   const fresh = canvasEl.cloneNode();
+  wantW = 0;
   canvasEl.replaceWith(fresh);
   canvasEl = fresh;
   sizeCanvas();
@@ -58,11 +59,18 @@ async function hasWebGpu() {
   }
 }
 
+// The size the page wants the drawing buffer to be. The three.js renderer
+// may draw to a smaller buffer (its resolution governor) and let CSS scale
+// it, so compare against what was last asked for, not the canvas itself.
+let wantW = 0;
+let wantH = 0;
 function sizeCanvas() {
   const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
   const w = Math.max(1, Math.round(window.innerWidth * dpr));
   const h = Math.max(1, Math.round(window.innerHeight * dpr));
-  if (canvasEl.width !== w || canvasEl.height !== h) {
+  if (wantW !== w || wantH !== h) {
+    wantW = w;
+    wantH = h;
     canvasEl.width = w;
     canvasEl.height = h;
     return true;
@@ -71,7 +79,7 @@ function sizeCanvas() {
 }
 
 async function bootBundle(name, slug) {
-  const mod = await import(`./${name}/racing_web.js`);
+  const mod = await import(name === 'gfx' ? './gfx/gfx.bundle.js' : `./${name}/racing_web.js`);
   await mod.default();
   const game = await mod.Game.boot(canvasEl, slug);
   return { mod, game };
@@ -80,10 +88,20 @@ async function bootBundle(name, slug) {
 async function boot() {
   sizeCanvas();
   const forced = params.get('backend');
-  const order = forced === 'webgl2' ? ['pkg-webgl2'] : forced === 'webgpu' ? ['pkg-webgpu'] : (await hasWebGpu()) ? ['pkg-webgpu', 'pkg-webgl2'] : ['pkg-webgl2'];
+  // The three.js renderer by default; ?renderer=classic (or a forced
+  // backend) runs the original wgpu renderer, which is also the fallback.
+  const classic = async () =>
+    forced === 'webgl2' ? ['pkg-webgl2'] : forced === 'webgpu' ? ['pkg-webgpu'] : (await hasWebGpu()) ? ['pkg-webgpu', 'pkg-webgl2'] : ['pkg-webgl2'];
+  const useClassic = params.get('renderer') === 'classic' || forced;
+  // Only probe WebGPU if the classic renderer is actually needed.
+  const order = useClassic ? await classic() : ['gfx', null];
   let lastErr;
-  for (const name of order) {
-    ui.bootStatus.textContent = `Loading ${name === 'pkg-webgpu' ? 'WebGPU' : 'WebGL2'} renderer…`;
+  for (let k = 0; k < order.length; k++) {
+    if (order[k] === null) {
+      order.splice(k, 1, ...(await classic()));
+    }
+    const name = order[k];
+    ui.bootStatus.textContent = `Loading ${name === 'gfx' ? 'three.js' : name === 'pkg-webgpu' ? 'WebGPU' : 'WebGL2'} renderer…`;
     try {
       // A failed WebGPU boot leaves the canvas bound to that context, so the
       // WebGL2 retry gets a fresh canvas.

@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# Builds both wasm bundles (WebGPU and WebGL2) into web/pkg-* and prints a
-# gzip-size report against a 2 MB budget per bundle.
+# Builds the wasm bundles into web/pkg-*: pkg-three (the race simulation
+# for the three.js renderer, the default), plus the classic wgpu renderer's
+# WebGPU and WebGL2 bundles. Then bundles the three.js renderer
+# (web/gfx/src -> web/gfx/gfx.bundle.js) when npm is available, and prints
+# a gzip-size report against a 2 MB budget per bundle.
 #
 # The `wasm` cargo profile (root Cargo.toml) is release with opt-level "s".
 # wasm-opt runs when binaryen is on PATH.
 #
 # Serve from the repo root (python3 -m http.server) and open
-# http://localhost:8000/web/ — loader.js picks pkg-webgpu or
-# pkg-webgl2. The built bundles are committed so the page runs as-is.
+# http://localhost:8000/web/ — loader.js runs the three.js renderer, or the
+# classic one with ?renderer=classic. The built bundles are committed so
+# the page runs as-is.
 
 set -euo pipefail
 
@@ -46,8 +50,16 @@ build_bundle() {
   wasm-bindgen "$wasm" --target web --out-dir "$OUT/$out_name" --out-name racing_web
 }
 
+build_bundle three pkg-three
 build_bundle webgpu pkg-webgpu
 build_bundle webgl2 pkg-webgl2
+
+if command -v npm >/dev/null 2>&1; then
+  echo "=== bundling the three.js renderer ==="
+  (cd "$OUT/gfx" && npm ci --no-audit --no-fund && npm run build)
+else
+  echo "(npm not on PATH; keeping the committed web/gfx/gfx.bundle.js)"
+fi
 
 echo
 echo "=== gzip-size report (budget: 2 MB = $BUDGET_BYTES bytes) ==="

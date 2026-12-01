@@ -8,10 +8,14 @@
 
 use wasm_bindgen::prelude::*;
 
+pub mod export;
+
 /// Which GPU backend this bundle was built for.
 #[wasm_bindgen]
 pub fn backend_name() -> String {
-    if cfg!(feature = "webgl2") {
+    if cfg!(feature = "three") {
+        "three"
+    } else if cfg!(feature = "webgl2") {
         "webgl2"
     } else {
         "webgpu"
@@ -135,7 +139,7 @@ pub fn pack_cues(cues: &[runtime::Cue], out: &mut Vec<f32>) {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "three")))]
 mod browser {
     use super::*;
     use game::ai::Rival;
@@ -453,6 +457,212 @@ mod browser {
             let s = self.renderer.stats;
             vec![s.draws as f32, s.triangles as f32, s.props as f32]
         }
+    }
+}
+
+/// The three.js build: the same race, camera and HUD as [`browser::Game`],
+/// with drawing left to `web/gfx/`. `frame` advances the simulation and
+/// returns cues; `frame_state` hands over what to draw (see [`export`]).
+#[cfg(all(target_arch = "wasm32", feature = "three"))]
+mod three_shell {
+    use super::*;
+    use game::ai::Rival;
+    use game::difficulty::Difficulty;
+    use game::race::Loadout;
+    use game::tracks::{by_slug, catalog};
+    use runtime::{CamMode, Input, Session};
+
+    #[wasm_bindgen(start)]
+    fn start() {
+        console_error_panic_hook::set_once();
+    }
+
+    #[wasm_bindgen]
+    pub struct Sim {
+        session: Session,
+        slug: String,
+        seed: u64,
+        difficulty: Difficulty,
+        loadout: Loadout,
+        cues: Vec<f32>,
+        state: Vec<f32>,
+        /// Bumped whenever the circuit changes, so the page reloads its world.
+        world_version: u32,
+    }
+
+    #[wasm_bindgen]
+    impl Sim {
+        /// Loads `slug` (or the first track) in attract mode.
+        #[wasm_bindgen(constructor)]
+        pub fn new(slug: &str) -> Sim {
+            let def = by_slug(slug).unwrap_or(catalog()[0]);
+            let seed = fresh_seed();
+            let mut sim = Sim {
+                session: Session::new(def, seed),
+                slug: def.slug.to_owned(),
+                seed,
+                difficulty: Difficulty::Normal,
+                loadout: Loadout::default(),
+                cues: Vec::new(),
+                state: Vec::with_capacity(4096),
+                world_version: 1,
+            };
+            sim.show(def.slug);
+            sim
+        }
+
+        pub fn track(&self) -> String {
+            self.slug.clone()
+        }
+
+        pub fn world_version(&self) -> u32 {
+            self.world_version
+        }
+
+        fn new_session(&mut self, slug: &str) {
+            let def = by_slug(slug).unwrap_or(catalog()[0]);
+            self.seed = (self.seed ^ fresh_seed())
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let cam = self.session.cam_mode;
+            self.session =
+                Session::with_loadout(def, self.seed >> 16, self.difficulty, self.loadout);
+            self.session.cam_mode = cam;
+            if def.slug != self.slug {
+                self.slug = def.slug.to_owned();
+                self.world_version += 1;
+            }
+        }
+
+        pub fn show(&mut self, slug: &str) {
+            self.new_session(slug);
+            self.session.autopilot = Some(Rival::new(0.15, 0.95, 0.4));
+            self.session.cam_mode = CamMode::Far;
+        }
+
+        pub fn start_race(
+            &mut self,
+            slug: &str,
+            difficulty: &str,
+            engine: u32,
+            handling: u32,
+            armour: u32,
+        ) {
+            self.difficulty = Difficulty::from_slug(difficulty);
+            self.loadout = Loadout::from_levels(engine, handling, armour);
+            self.new_session(slug);
+            self.session.autopilot = None;
+            if self.session.cam_mode == CamMode::Far {
+                self.session.cam_mode = CamMode::Chase;
+            }
+        }
+
+        pub fn set_paused(&mut self, paused: bool) {
+            self.session.paused = paused;
+        }
+
+        pub fn cycle_camera(&mut self) -> u32 {
+            self.session.cycle_camera();
+            self.session.cam_mode as u32
+        }
+
+        /// Advances `dt` seconds of play. Returns cues as (code, a, b).
+        #[allow(clippy::too_many_arguments)]
+        pub fn frame(
+            &mut self,
+            dt: f32,
+            throttle: f32,
+            brake: f32,
+            steer: f32,
+            analog_steer: bool,
+            boost: bool,
+            attack: bool,
+            kick: bool,
+            block: bool,
+        ) -> Vec<f32> {
+            let input = Input {
+                throttle,
+                brake,
+                steer,
+                analog_steer,
+                boost,
+                attack,
+                kick,
+                block,
+            };
+            self.session.update(dt, &input);
+            pack_cues(&self.session.cues, &mut self.cues);
+            self.cues.clone()
+        }
+
+        /// What to draw this frame (layout in `export::pack_frame`).
+        pub fn frame_state(&mut self) -> Vec<f32> {
+            export::pack_frame(&self.session, &mut self.state);
+            self.state.clone()
+        }
+
+        /// The static world, in one go: call once per `world_version`.
+        pub fn world(&self) -> WorldData {
+            let t = &self.session.race.track;
+            let w = export::world(t);
+            WorldData {
+                vertices: w.vertices,
+                attrs: w.attrs,
+                indices: w.indices,
+                ranges: w.ranges.to_vec(),
+                props: export::props(t),
+                samples: export::track_samples(t),
+                theme: export::theme(t),
+            }
+        }
+
+        pub fn hud(&self) -> Vec<f32> {
+            pack_hud(&self.session.hud(), self.session.paused).to_vec()
+        }
+
+        pub fn track_outline(&self) -> Vec<f32> {
+            let t = &self.session.race.track;
+            (0..t.len())
+                .step_by(3)
+                .flat_map(|i| {
+                    let p = t.sample(i).pos;
+                    [p.x, p.z]
+                })
+                .collect()
+        }
+
+        pub fn bike_points(&self) -> Vec<f32> {
+            self.session
+                .bike_positions()
+                .iter()
+                .flat_map(|p| [p.x, p.y])
+                .collect()
+        }
+
+        pub fn standings(&self) -> String {
+            self.session
+                .standings_names()
+                .into_iter()
+                .map(|(n, t, done)| format!("{n}|{t}|{}", u8::from(done)))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+
+        pub fn racer_name(&self, i: u32) -> String {
+            runtime::racer_name(i as usize).to_owned()
+        }
+    }
+
+    /// The static world for one circuit (see `export`).
+    #[wasm_bindgen(getter_with_clone)]
+    pub struct WorldData {
+        pub vertices: Vec<f32>,
+        pub attrs: Vec<u8>,
+        pub indices: Vec<u32>,
+        pub ranges: Vec<u32>,
+        pub props: Vec<f32>,
+        pub samples: Vec<f32>,
+        pub theme: Vec<f32>,
     }
 }
 
