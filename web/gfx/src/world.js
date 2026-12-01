@@ -124,7 +124,9 @@ float contactShadow(vec3 wp) {
     float fa = along - 0.72;
     float ra = along + 0.70;
     float tyres = exp(-(fa * fa * 0.6 + across * across) / 0.01) + exp(-(ra * ra * 0.6 + across * across) / 0.012);
-    occ = max(occ, clamp(body * 0.6 + tyres, 0.0, 1.0) * w * (1.0 - abs(d.y) / 0.6));
+    // The spots under the tyres stop short of black, so the dark tyre still
+    // reads against its own shadow.
+    occ = max(occ, clamp(body * 0.6 + tyres * 0.7, 0.0, 1.0) * w * (1.0 - abs(d.y) / 0.6));
   }
   return occ;
 }

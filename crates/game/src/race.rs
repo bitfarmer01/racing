@@ -15,14 +15,15 @@ pub const RIVAL_COUNT: usize = 7;
 /// Two contact circles per bike (front and rear), this far either side of centre.
 const CONTACT_OFFSET: f32 = 0.55;
 const CONTACT_RADIUS: f32 = 0.48;
-/// Swing timing: the blow lands this far into the swing.
-pub const SWING_SECS: f32 = 0.42;
-const SWING_HIT_AT: f32 = 0.16;
+/// Swing timing: the blow lands this far into the swing. Quick enough to
+/// read as a strike at racing speed, not a shove.
+pub const SWING_SECS: f32 = 0.28;
+const SWING_HIT_AT: f32 = 0.1;
 const ATTACK_COOLDOWN: f32 = 0.55;
 const HIT_DAMAGE: f32 = 36.0;
 /// Kick: a longer wind-up you can see coming, more reach, more damage.
-pub const KICK_SECS: f32 = 0.62;
-const KICK_HIT_AT: f32 = 0.3;
+pub const KICK_SECS: f32 = 0.42;
+const KICK_HIT_AT: f32 = 0.2;
 const KICK_COOLDOWN: f32 = 1.1;
 const KICK_DAMAGE: f32 = 52.0;
 const BALANCE_REGEN: f32 = 9.0;
@@ -42,7 +43,8 @@ const FEINT_RECOVER: f32 = 0.18;
 pub const FLINCH_SECS: f32 = 0.45;
 /// Guard: how fast it comes up, how much of a hit it soaks, and how soon
 /// after raising it a hit is parried instead.
-const GUARD_RISE: f32 = 9.0;
+// It snaps up as quickly as a strike lands, so a parry stays in reach.
+const GUARD_RISE: f32 = 14.0;
 const GUARD_SOAK: f32 = 0.25;
 pub const PARRY_WINDOW: f32 = 0.22;
 const PARRY_PUNISH: f32 = 34.0;
@@ -93,8 +95,8 @@ impl WeaponKind {
     /// heavy to bring round, a chain quicker.
     fn timing(self) -> (f32, f32) {
         match self {
-            WeaponKind::Club => (0.6, 0.27),
-            WeaponKind::Chain => (0.5, 0.2),
+            WeaponKind::Club => (0.42, 0.18),
+            WeaponKind::Chain => (0.34, 0.13),
         }
     }
 
@@ -1488,9 +1490,14 @@ mod tests {
         // Guard raised just before the blow lands: parried, attacker hurt.
         let mut race = duel();
         race.start_swing(1, Strike::Punch, false);
+        let lands = (SWING_HIT_AT / DT).round() as usize;
         let mut seen = Vec::new();
         for k in 0..80 {
-            let c = if k >= 8 { block } else { Controls::default() };
+            let c = if k + 8 >= lands {
+                block
+            } else {
+                Controls::default()
+            };
             race.tick(&c);
             seen.extend(race.events.iter().copied());
         }

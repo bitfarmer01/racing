@@ -780,9 +780,9 @@ impl Session {
                 let b = &self.race.bikes[i];
                 let r = &self.race.racers[i];
                 let model = bike_matrix(&s);
-                // Strikes: out and back over the swing, towards the target.
+                // Strikes: a snap out that lands with the blow, then back.
                 let swing = r.swing_phase().map_or(0.0, |ph| {
-                    (ph * std::f32::consts::PI).sin().powf(0.7) * r.swing_side
+                    strike_pose(ph, r.swing_hit_at / r.swing_total.max(1e-3)) * r.swing_side
                 });
                 let (punch, kick) = match r.swing_kind {
                     Strike::Punch => (swing, 0.0),
@@ -1003,6 +1003,25 @@ pub struct Hud {
     pub hits_landed: u32,
 }
 
+/// How far out a punch or kick is (0 rest, 1 full reach) at `phase` (0..1)
+/// of the swing, when the blow lands at `hit` (0..1). A beat to cock, then
+/// a fast snap that reaches full extension the moment the blow lands, a
+/// short hold on the target and an easier pull back. A strike that eased
+/// out and back on a sine peaked after the hit and read as a slow shove.
+pub fn strike_pose(phase: f32, hit: f32) -> f32 {
+    const COCK: f32 = 0.25;
+    const HOLD: f32 = 0.15;
+    let h = hit.clamp(0.1, 0.9);
+    let ph = phase.clamp(0.0, 1.0);
+    if ph < h {
+        let s = ((ph / h - COCK) / (1.0 - COCK)).clamp(0.0, 1.0);
+        (s * std::f32::consts::FRAC_PI_2).sin().powf(0.8)
+    } else {
+        let q = (((ph - h) / (1.0 - h) - HOLD) / (1.0 - HOLD)).clamp(0.0, 1.0);
+        1.0 - q * q * (3.0 - 2.0 * q)
+    }
+}
+
 fn bike_matrix(s: &Snap) -> Mat4 {
     let f = Vec3::new(s.heading.cos(), 0.0, s.heading.sin());
     let r = Vec3::new(-s.heading.sin(), 0.0, s.heading.cos());
@@ -1017,6 +1036,33 @@ fn bike_matrix(s: &Snap) -> Mat4 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn strikes_snap_out_to_land_with_the_blow() {
+        use super::strike_pose;
+        use game::race::{Strike, KICK_SECS, SWING_SECS};
+        for (kind, total) in [(Strike::Punch, SWING_SECS), (Strike::Kick, KICK_SECS)] {
+            let hit = kind.hit_at() / total;
+            // Rest at both ends, full reach exactly when the blow lands.
+            assert_eq!(strike_pose(0.0, hit), 0.0);
+            assert!(strike_pose(1.0, hit).abs() < 1e-6);
+            assert!((strike_pose(hit, hit) - 1.0).abs() < 1e-3);
+            // Never past full reach, never negative (a negative value would
+            // swing the other arm).
+            for i in 0..=100 {
+                let v = strike_pose(i as f32 / 100.0, hit);
+                assert!((0.0..=1.0).contains(&v), "{kind:?} {i}: {v}");
+            }
+            // Most of the way out within the first two thirds of the reach
+            // time: it reads as a snap, not a shove.
+            let early = hit * (0.25 + 0.75 * 0.4);
+            assert!(
+                strike_pose(early, hit) > 0.6,
+                "{kind:?}: {}",
+                strike_pose(early, hit)
+            );
+        }
+    }
+
     use super::*;
     use game::tracks::catalog;
 

@@ -872,7 +872,7 @@ function bikeMaterials(tex) {
   g('headlight', new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff1df, emissiveIntensity: 40, roughness: 0.1 }));
   g('taillight', new THREE.MeshStandardMaterial({ color: 0x300000, emissive: 0xff0a05, emissiveIntensity: 3, roughness: 0.1 }));
   g('lcd', new THREE.MeshStandardMaterial({ color: 0x050505, emissive: 0x4fd3ff, emissiveIntensity: 1.5, roughness: 0.1 }));
-  g('tyre', packed(new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 1, metalness: 0, sheen: 0.2, sheenRoughness: 0.6, sheenColor: 0x1c1c1c }), { color: tex.tyre.color, normal: tex.tyre.normal, normalScale: 1.4 }));
+  g('tyre', packed(new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 1, metalness: 0, sheen: 0.7, sheenRoughness: 0.45, sheenColor: 0x7a7a7a }), { color: tex.tyre.color, normal: tex.tyre.normal, normalScale: 1.4 }));
   g('rimPaint', new THREE.MeshPhysicalMaterial({ color: 0x111214, roughness: 0.3, metalness: 0.6, clearcoat: 0.8 }));
   g('rimLip', new THREE.MeshStandardMaterial({ color: 0xd9dadc, roughness: 0.15, metalness: 1 }));
   g('hub', new THREE.MeshStandardMaterial({ color: 0x2b2c30, roughness: 0.35, metalness: 1 }));
@@ -1157,6 +1157,8 @@ class Bike {
     const T = R.clone();
     T.multiply(new THREE.Matrix4().makeTranslation(0, -0.025 * tuck, 0));
     pivot(T, HIPS, new THREE.Matrix4().makeRotationX(-tuck * 0.13));
+    // Put the body into a strike: the torso leans towards the blow.
+    if (!thrown && (punch !== 0 || kick !== 0)) pivot(T, HIPS, new THREE.Matrix4().makeRotationZ(-(punch + kick * 0.5) * 0.16));
     this.torso.matrix.copy(T);
     // Head up, eyes on the road: undo most of the torso's pitch.
     const neck = NECK.clone().applyMatrix4(T);
