@@ -23,8 +23,7 @@ import { fileURLToPath } from 'node:url';
 
 const CHROME = process.env.CHROME;
 const WEB = fileURLToPath(new URL('..', import.meta.url));
-// TRACK=dusk-canyon runs one circuit, so they can be checked side by side.
-const TRACKS = process.env.TRACK ? [process.env.TRACK] : ['golden-coast', 'alpine-lake', 'dusk-canyon'];
+const TRACKS = process.env.TRACKS?.split(',') ?? ['golden-coast', 'alpine-lake', 'dusk-canyon'];
 const TYPES = {
   '.html': 'text/html',
   '.js': 'text/javascript',

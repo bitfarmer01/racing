@@ -239,7 +239,7 @@ class Spray {
     this.p.fill(0);
     for (let i = 0; i < PUFFS; i++) this.p[i * 9 + 7] = -1;
     this.next = 0;
-    this.owed = new Float32Array(16);
+    this.owed = new Float32Array(8);
     this.seed = 1;
     // What Particles reads: x y z size r g b a per puff.
     this.out = new Float32Array(PUFFS * 8);
@@ -254,7 +254,7 @@ class Spray {
   update(f, dt, on, night) {
     const p = this.p;
     if (on && dt > 0) {
-      const n = Math.min(f[F.N_BIKES], 16);
+      const n = Math.min(f[F.N_BIKES], 8);
       for (let i = 0; i < n; i++) {
         const o = FRAME_HEADER + i * BIKE_STRIDE;
         const v = f[o + B.SPEED];

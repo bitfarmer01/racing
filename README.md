@@ -203,7 +203,7 @@ Chrome binary (software GL is enough) and is skipped without one:
 (cd web && CHROME=/path/to/chrome npm test)
 ```
 
-`TRACK=dusk-canyon` limits it to one circuit.
+`TRACKS=dusk-canyon` limits it to one circuit.
 
 ## Credits
 
