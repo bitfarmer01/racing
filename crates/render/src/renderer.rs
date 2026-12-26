@@ -85,6 +85,12 @@ pub struct BikeDraw {
     pub ground_y: f32,
     /// 0..1 contact-shadow strength: 1 on the road, fading as it leaves it.
     pub contact: f32,
+    /// A strike being wound up, -1 (left) .. 1 (right): fist or weapon drawn
+    /// back, or knee drawn up. Drawn by the three.js renderer only.
+    pub wind_punch: f32,
+    pub wind_kick: f32,
+    /// 0..1 how scuffed the bike is (three.js renderer only).
+    pub wear: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

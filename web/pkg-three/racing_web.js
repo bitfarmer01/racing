@@ -28,7 +28,17 @@ export class Sim {
         return ret >>> 0;
     }
     /**
-     * Advances `dt` seconds of play. Returns cues as (code, a, b).
+     * Riders on the ground (layout in `export::falls`).
+     * @returns {Float32Array}
+     */
+    falls() {
+        const ret = wasm.sim_falls(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * Advances `dt` seconds of play. Returns cues (layout in [`pack_cues`]).
      * @param {number} dt
      * @param {number} throttle
      * @param {number} brake
@@ -52,6 +62,38 @@ export class Sim {
      */
     frame_state() {
         const ret = wasm.sim_frame_state(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * The best lap on record, to store: 0 the opening lap, 1 a flying
+     * one. Empty if there is none.
+     * @param {number} kind
+     * @returns {Float32Array}
+     */
+    ghost(kind) {
+        const ret = wasm.sim_ghost(this.__wbg_ptr, kind);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * The ghost as an x,z pair for the minimap, or empty.
+     * @returns {Float32Array}
+     */
+    ghost_point() {
+        const ret = wasm.sim_ghost_point(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * Rivals within earshot (layout in `export::heard`).
+     * @returns {Float32Array}
+     */
+    heard() {
+        const ret = wasm.sim_heard(this.__wbg_ptr);
         var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
@@ -94,6 +136,18 @@ export class Sim {
         }
     }
     /**
+     * Loads a stored best lap for this circuit to race against, after
+     * `start_race`. False if it is damaged or no longer fits.
+     * @param {Float32Array | number[]} data
+     * @returns {boolean}
+     */
+    set_ghost(data) {
+        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.sim_set_ghost(this.__wbg_ptr, ptr0, len0);
+        return ret !== 0;
+    }
+    /**
      * @param {boolean} paused
      */
     set_paused(paused) {
@@ -106,6 +160,13 @@ export class Sim {
         const ptr0 = passStringToWasm0(slug, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         wasm.sim_show(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
+     * Shows or hides the ghost and the time against it.
+     * @param {boolean} on
+     */
+    show_ghost(on) {
+        wasm.sim_show_ghost(this.__wbg_ptr, on);
     }
     /**
      * @returns {string}

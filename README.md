@@ -47,6 +47,25 @@ original wgpu renderer, `?backend=webgl2` to force its WebGL2 path, and
   it just as a hit lands to parry: the attacker is stunned and wobbles.
   Clean hits top up your boost, and knocking a rider off fills it. Crashed
   riders get back on after a couple of seconds.
+- **Wind-ups:** a rival cocks its fist, weapon or knee before it strikes,
+  with a glint, a rasp on that side and a marker by the road that counts it
+  down (gold for a punch or weapon, red for a kick). You get about a third of
+  a second on Normal, more on Easy, less on Hard: raise your guard as the
+  marker runs out to parry, steer clear so it cuts air, or hit first and
+  knock it out of them. Feints look just the same. Your own strikes still go
+  the moment you press.
+- **Falls:** a thrown rider goes over the bars and tumbles limb by limb, no
+  two alike, while the bike slides off on its side in sparks. Knocks and
+  crashes scuff the paint down to primer and metal, and a badly battered bike
+  trails smoke for the rest of the race. It is only for show: a scuffed bike
+  is as quick as a clean one.
+- **Ghost laps:** your best lap on each track is saved in the browser and
+  rides with you as a blue ghost, with the time between you on the HUD. The
+  first lap races your best lap from the grid; later laps race your best
+  flying lap. Beat it and the new lap takes over. Switch it off in the menu.
+- **Sound:** you hear the nearest rivals' engines from where they are, rising
+  as they come and dropping away as they pass, and every punch, crash and
+  scrape around you from its own side.
 - **Start:** hold the throttle about two-thirds open as the lights go out for
   a perfect launch and a little boost; flat out spins the rear tyre.
 - **Riding:** the bike sits on working suspension (it dives under braking,
@@ -107,6 +126,8 @@ original wgpu renderer, `?backend=webgl2` to force its WebGL2 path, and
   finish still pays prize money for your place and your knock-offs (Hard
   pays most). Progress is kept in the browser.
 
+![A thrown rider, a rival winding up, and a ghost lap](docs/screenshots/falls-windups-ghost.jpg)
+
 ![Kick and guard](docs/screenshots/combat-poses.jpg)
 
 ![A rider with a club](docs/screenshots/club.jpg)
@@ -139,7 +160,8 @@ minimap. See [docs/design-system.md](docs/design-system.md).
   shading, sky and fog, water, instanced scenery with LODs, particles,
   bloom, tone mapping, colour grade and FXAA, with dynamic resolution
 - `crates/runtime` — the session the browser and native tools share: fixed
-  120 Hz simulation with interpolation, chase camera, effects, HUD snapshot;
+  120 Hz simulation with interpolation, chase camera, effects, HUD snapshot,
+  thrown riders (`ragdoll.rs`) and ghost laps (`ghost.rs`);
   `shot` renders screenshots and frame-time benches natively
 - `crates/web` — wasm-bindgen entry points for the page; with the `three`
   feature it exports the simulation alone, handing the three.js renderer
@@ -147,7 +169,8 @@ minimap. See [docs/design-system.md](docs/design-system.md).
   once per circuit
 - `web/gfx` — the three.js renderer; `src/` is bundled into
   `gfx.bundle.js` by `node build.mjs` (run `npm ci` there first)
-- `web/` — page, loader, HUD, menus, audio; `design.js` holds the page's
+- `web/` — page, loader, HUD, menus, audio (`audio.js`, and the rivals'
+  engines in `rival-audio.js`), ghost-lap storage (`ghosts.js`); `design.js` holds the page's
   half of the design system (tokens and the cue direction table)
 
 ## Build and check

@@ -122,6 +122,10 @@ export class TestAudioContext {
     };
     return node;
   }
+  // Mono passthrough: tests read the pan value, not the stereo image.
+  createStereoPanner() {
+    return { kind: 'panner', pan: new TestAudioParam(0), _inputs: [], connect(d) { return connectTo(this, d); } };
+  }
   createAnalyser() {
     const node = {
       kind: 'analyser', fftSize: 2048, frequencyBinCount: 1024,
@@ -195,6 +199,7 @@ function renderNode(node, t, dt, memo, depth) {
       sample = biquadSample(node, inSum, t, dt, memo, depth);
       break;
     }
+    case 'panner':
     case 'analyser':
       for (const input of node._inputs) sample += renderNode(input, t, dt, memo, depth + 1);
       break;
@@ -207,7 +212,8 @@ function renderNode(node, t, dt, memo, depth) {
     }
     case 'buffer': {
       if (node._started && node.buffer) {
-        const i = Math.floor((t - node._startTime) * node.buffer.sampleRate);
+        let i = Math.floor((t - (node._startTime ?? 0)) * node.buffer.sampleRate);
+        if (node.loop && i >= 0) i %= node.buffer.length;
         sample = i >= 0 && i < node.buffer.length ? node.buffer.data[i] : 0;
       }
       break;

@@ -11,6 +11,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { withAtmosphere } from './atmosphere.js';
 import { packed, patch } from './materials.js';
+import { scuffPatch } from './damage.js';
+import { FallPose, J, fallIndex } from './fall.js';
 import { B, BIKE_STRIDE, FRAME_HEADER } from './layout.js';
 import { WORLD_UNIFORMS } from './world.js';
 
@@ -34,6 +36,8 @@ const UPPER_ARM = 0.3;
 const FOREARM = 0.3;
 const THIGH = 0.44;
 const SHIN = 0.45;
+// Bikes past the racers are ghosts: see-through, and they cast no shadow.
+const RACERS = 8;
 
 // ------------------------------------------------------- geometry tools --
 
@@ -800,8 +804,19 @@ function ghostPatch(m, u, key) {
     m,
     (shader) => {
       shader.uniforms.uGhost = u.uGhost;
+      shader.uniforms.uSpirit = u.uSpirit;
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uGhost;')
+        .replace('#include <common>', '#include <common>\nuniform float uGhost, uSpirit;')
+        .replace(
+          '#include <opaque_fragment>',
+          `#include <opaque_fragment>
+// A ghost lap's bike is light, not metal: a cool glow, brightest at its
+// edges, so it is never mistaken for a rival.
+if (uSpirit > 0.0) {
+  float rim = 1.0 - abs(dot(normalize(vViewPosition), normal));
+  gl_FragColor.rgb = mix(gl_FragColor.rgb * 0.15, vec3(0.05, 0.42, 1.0) * (0.35 + 2.6 * rim * rim), uSpirit);
+}`,
+        )
         .replace(
           '#include <clipping_planes_fragment>',
           `#include <clipping_planes_fragment>
@@ -838,6 +853,8 @@ function objPosPatch(m, u, key, body) {
 function bikeMaterials(tex) {
   const u = {
     uGhost: { value: 0 },
+    uWear: { value: 0 },
+    uSpirit: { value: 0 },
     uAccent: { value: new THREE.Color(1, 1, 1) },
     uPaint: { value: new THREE.Color(1, 0, 0) },
   };
@@ -847,8 +864,8 @@ function bikeMaterials(tex) {
     return M[key];
   };
   const paint = new THREE.MeshPhysicalMaterial({ color: 0xcc2222, roughness: 0.32, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.04 });
-  g('paint', objPosPatch(paint, u, 'livery', LIVERY));
-  g('carbon', packed(new THREE.MeshPhysicalMaterial({ roughness: 0.5, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.06 }), { color: tex.carbon.color, normal: tex.carbon.normal, scale: 4, roughMul: 0.6 }));
+  g('paint', scuffPatch(objPosPatch(paint, u, 'livery', LIVERY), u));
+  g('carbon', scuffPatch(packed(new THREE.MeshPhysicalMaterial({ roughness: 0.5, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.06 }), { color: tex.carbon.color, normal: tex.carbon.normal, scale: 4, roughMul: 0.6 }), u));
   // Cast and machined aluminium: clean satin metal, no grain at this scale.
   g('alloy', new THREE.MeshStandardMaterial({ color: 0xaeb2b8, roughness: 0.32, metalness: 1 }));
   g('knurl', new THREE.MeshStandardMaterial({ color: 0x8d9096, roughness: 0.45, metalness: 1 }));
@@ -1089,6 +1106,7 @@ class Bike {
     this.sprung.add(this.chainMesh);
     this._steerQ = new THREE.Quaternion();
     this._tmp = new THREE.Matrix4();
+    this.fall = new FallPose();
     this._v = Array.from({ length: 12 }, () => new THREE.Vector3());
   }
 
@@ -1103,11 +1121,14 @@ class Bike {
     M.slider.color.setRGB(paint[0] * 0.8, paint[1] * 0.8, paint[2] * 0.8);
   }
 
-  update(f, o) {
+  // `falls` and `at`: where this bike's rider is in the fallen riders'
+  // joints, if it is on the ground.
+  update(f, o, falls, at) {
     this.root.matrix.fromArray(f, o + B.MODEL);
     this.root.matrixWorldNeedsUpdate = true;
     this.setColors([f[o + B.PAINT], f[o + B.PAINT + 1], f[o + B.PAINT + 2]], [f[o + B.LEATHERS], f[o + B.LEATHERS + 1], f[o + B.LEATHERS + 2]]);
     this.u.uGhost.value = f[o + B.GHOST];
+    this.u.uWear.value = f[o + B.WEAR];
     this.M.taillight.emissiveIntensity = 3 + f[o + B.BRAKE] * 40;
     const steer = f[o + B.STEER];
     const sf = f[o + B.SUSP_FRONT];
@@ -1130,7 +1151,35 @@ class Bike {
     // Swingarm: the pivot rides with the frame; the axle stays put.
     const sagPivot = sf + k * (PIVOT.z - zf);
     this.arm.rotation.x = -sagPivot / (REAR_AXLE.z - PIVOT.z);
-    this.pose(f, o, steer);
+    if (at === undefined) {
+      this.pose(f, o, steer);
+    } else {
+      this.sprung.updateMatrix();
+      const toLocal = this._tmp.multiplyMatrices(this.root.matrix, this.sprung.matrix).invert();
+      this.poseFall(this.fall.read(falls, at, toLocal));
+    }
+  }
+
+  // A rider on the ground: every part goes where its joints are.
+  poseFall({ joints: p, torso, head, right, back }) {
+    this.torso.matrix.copy(torso);
+    this.helmet.matrix.copy(head);
+    this.chainMesh.visible = false;
+    for (const L of this.limbs) {
+      const i = L.side < 0 ? 0 : 1;
+      const out = this._v[0].copy(right).multiplyScalar(L.side);
+      const [shoulder, elbow, hand] = [p[J.SHOULDER + i], p[J.ELBOW + i], p[J.HAND + i]];
+      const [hip, knee, foot] = [p[J.HIP + i], p[J.KNEE + i], p[J.FOOT + i]];
+      L.shoulder.matrix.copy(torso).setPosition(shoulder);
+      segment(L.upper, shoulder, elbow, back);
+      segment(L.fore, elbow, hand, back);
+      const reach = this._v[1].subVectors(hand, elbow).normalize().add(hand);
+      segment(L.glove, hand, reach, out);
+      L.club.visible = false;
+      segment(L.thigh, hip, knee, out);
+      segment(L.shin, knee, foot, out);
+      segment(L.boot, knee, foot, back);
+    }
   }
 
   pose(f, o, steer) {
@@ -1139,6 +1188,10 @@ class Bike {
     const punch = f[o + B.PUNCH];
     const kick = f[o + B.KICK];
     const block = f[o + B.BLOCK];
+    // A strike being wound up: the arm or knee drawn back on that side.
+    const windPunch = f[o + B.WIND_PUNCH];
+    const windKick = f[o + B.WIND_KICK];
+    const wind = windPunch + windKick;
     const weapon = Math.round(f[o + B.WEAPON]);
     const weaponHand = f[o + B.WEAPON_HAND];
     const spin = f[o + B.RIDER_SPIN];
@@ -1159,11 +1212,17 @@ class Bike {
     pivot(T, HIPS, new THREE.Matrix4().makeRotationX(-tuck * 0.13));
     // Put the body into a strike: the torso leans towards the blow.
     if (!thrown && (punch !== 0 || kick !== 0)) pivot(T, HIPS, new THREE.Matrix4().makeRotationZ(-(punch + kick * 0.5) * 0.16));
+    // Winding up, it coils the other way: that shoulder back, body away.
+    if (!thrown && wind !== 0) {
+      pivot(T, HIPS, new THREE.Matrix4().makeRotationY(-windPunch * 0.34).multiply(new THREE.Matrix4().makeRotationZ(wind * 0.15)));
+    }
     this.torso.matrix.copy(T);
     // Head up, eyes on the road: undo most of the torso's pitch.
     const neck = NECK.clone().applyMatrix4(T);
     const H = T.clone().setPosition(0, 0, 0);
     H.multiply(new THREE.Matrix4().makeRotationX(tuck * 0.1 - 0.05 + block * 0.12));
+    // Eyes on whoever it is about to hit.
+    if (wind !== 0) H.multiply(new THREE.Matrix4().makeRotationY(-wind * 0.75));
     H.setPosition(neck.x, neck.y + 0.1, neck.z - 0.07);
     this.helmet.matrix.copy(H);
 
@@ -1190,6 +1249,12 @@ class Bike {
           const guard = v[2].copy(neck).addScaledVector(fwd, 0.22).addScaledVector(up, 0.05).add(V(side * 0.09, 0, 0));
           hand.lerp(guard, block);
         }
+        const cock = Math.max(windPunch * side, 0);
+        if (cock > 0) {
+          // Fist drawn back by the ear, or the weapon up over the shoulder.
+          const back = v[2].copy(sh).add(weapon > 0 ? V(side * 0.3, 0.44, 0.16) : V(side * 0.4, 0.2, 0.26));
+          hand.lerp(back, cock);
+        }
         const ps = Math.max(punch * side, 0);
         if (ps > 0) {
           const jab = v[2].copy(sh).add(V(side * 0.55, 0.02, -0.18));
@@ -1197,6 +1262,8 @@ class Bike {
         }
       }
       const elbowPole = v[3].copy(sh).add(V(side * 0.35, -0.35, 0.25 - tuck * 0.1));
+      const cocked = thrown ? 0 : Math.max(windPunch * side, 0);
+      if (cocked > 0) elbowPole.lerp(v[2].copy(sh).add(V(side * 0.6, 0.12, 0.6)), cocked);
       const elbow = solveIK(sh, hand, UPPER_ARM, FOREARM, elbowPole, v[4]);
       segment(L.upper, sh, elbow, V(0, 0, 1));
       const hand2 = v[5].subVectors(hand, elbow).normalize().multiplyScalar(FOREARM).add(elbow);
@@ -1223,11 +1290,13 @@ class Bike {
       else {
         foot.copy(PEG[i]);
         foot.y += 0.04;
+        const chamber = Math.max(windKick * side, 0);
+        if (chamber > 0) foot.lerp(v[2].copy(hip).add(V(side * 0.34, -0.26, -0.16)), chamber);
         const kk = Math.max(kick * side, 0);
         if (kk > 0) foot.lerp(v[2].copy(hip).add(V(side * 0.8, -0.3, -0.2)), Math.min(1, kk));
       }
       const knock = Math.max(hang * side, 0);
-      const kneePole = v[3].copy(hip).add(V(side * (0.2 + knock * 0.6), -0.1, -0.8));
+      const kneePole = v[3].copy(hip).add(V(side * (0.2 + knock * 0.6 + (thrown ? 0 : Math.max(windKick * side, 0)) * 0.7), -0.1, -0.8));
       const knee = solveIK(hip, foot, THIGH, SHIN, kneePole, v[4]);
       segment(L.thigh, hip, knee, V(side, 0, 0));
       const ankle = v[5].subVectors(foot, knee).normalize().multiplyScalar(SHIN).add(knee);
@@ -1271,10 +1340,15 @@ export class Bikes {
     scene.add(this.group);
   }
 
-  update(frame) {
+  update(frame, falls = null) {
+    const down = fallIndex(falls);
     const n = frame[18];
     while (this.list.length < n) {
       const b = new Bike(this.tex);
+      if (this.list.length >= RACERS) {
+        b.root.traverse((m) => (m.castShadow = false));
+        b.u.uSpirit.value = 1;
+      }
       this.list.push(b);
       this.group.add(b.root);
     }
@@ -1286,7 +1360,7 @@ export class Bikes {
       b.root.visible = i < n;
       if (i >= n) continue;
       const o = FRAME_HEADER + i * BIKE_STRIDE;
-      b.update(frame, o);
+      b.update(frame, o, falls, down.get(i));
       if (i < 8) {
         const m = frame;
         const x = m[o + 12];

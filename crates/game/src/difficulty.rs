@@ -80,6 +80,16 @@ impl Difficulty {
         }
     }
 
+    /// Scales how long rivals wind a strike up before it goes: more time to
+    /// answer on Easy, less on Hard.
+    pub fn tell_scale(self) -> f32 {
+        match self {
+            Difficulty::Easy => 1.35,
+            Difficulty::Normal => 1.0,
+            Difficulty::Hard => 0.75,
+        }
+    }
+
     /// Scales balance damage the player takes.
     pub fn damage_to_player(self) -> f32 {
         match self {

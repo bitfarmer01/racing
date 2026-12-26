@@ -84,8 +84,8 @@ export class Game {
         return ret >>> 0;
     }
     /**
-     * Advances `dt` seconds of play and draws. Returns the cues raised,
-     * as (code, a, b) triples.
+     * Advances `dt` seconds of play and draws. Returns the cues raised
+     * (layout in [`pack_cues`]).
      * @param {number} dt
      * @param {number} throttle
      * @param {number} brake
@@ -104,6 +104,28 @@ export class Game {
         return v1;
     }
     /**
+     * The best lap on record, to store: 0 the opening lap, 1 a flying
+     * one. Empty if there is none.
+     * @param {number} kind
+     * @returns {Float32Array}
+     */
+    ghost(kind) {
+        const ret = wasm.game_ghost(this.__wbg_ptr, kind);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * The ghost as an x,z pair for the minimap, or empty.
+     * @returns {Float32Array}
+     */
+    ghost_point() {
+        const ret = wasm.game_ghost_point(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
      * @returns {string}
      */
     hdr_format() {
@@ -117,6 +139,16 @@ export class Game {
         } finally {
             wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
         }
+    }
+    /**
+     * Rivals within earshot (layout in `export::heard`).
+     * @returns {Float32Array}
+     */
+    heard() {
+        const ret = wasm.game_heard(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
     }
     /**
      * HUD snapshot; layout in `pack_hud`.
@@ -163,6 +195,18 @@ export class Game {
         wasm.game_set_effects(this.__wbg_ptr, ink, flashes);
     }
     /**
+     * Loads a stored best lap for this circuit to race against, after
+     * `start_race`. False if it is damaged or no longer fits.
+     * @param {Float32Array | number[]} data
+     * @returns {boolean}
+     */
+    set_ghost(data) {
+        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.game_set_ghost(this.__wbg_ptr, ptr0, len0);
+        return ret !== 0;
+    }
+    /**
      * @param {boolean} paused
      */
     set_paused(paused) {
@@ -183,6 +227,13 @@ export class Game {
         const ptr0 = passStringToWasm0(slug, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         wasm.game_show(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
+     * Shows or hides the ghost and the time against it.
+     * @param {boolean} on
+     */
+    show_ghost(on) {
+        wasm.game_show_ghost(this.__wbg_ptr, on);
     }
     /**
      * Standings as `name|time|finished` lines, leader first.
@@ -696,7 +747,7 @@ function __wbg_get_imports() {
                     const a = state0.a;
                     state0.a = 0;
                     try {
-                        return wasm_bindgen_fdf1da2e33ce5bc3___convert__closures_____invoke___js_sys_fdd07d1817e7878c___Function_fn_wasm_bindgen_fdf1da2e33ce5bc3___JsValue_____wasm_bindgen_fdf1da2e33ce5bc3___sys__Undefined___js_sys_fdd07d1817e7878c___Function_fn_wasm_bindgen_fdf1da2e33ce5bc3___JsValue_____wasm_bindgen_fdf1da2e33ce5bc3___sys__Undefined_______true_(a, state0.b, arg0, arg1);
+                        return wasm_bindgen_c56e9cce34d01716___convert__closures_____invoke___js_sys_c0f345517363ad9c___Function_fn_wasm_bindgen_c56e9cce34d01716___JsValue_____wasm_bindgen_c56e9cce34d01716___sys__Undefined___js_sys_c0f345517363ad9c___Function_fn_wasm_bindgen_c56e9cce34d01716___JsValue_____wasm_bindgen_c56e9cce34d01716___sys__Undefined_______true_(a, state0.b, arg0, arg1);
                     } finally {
                         state0.a = a;
                     }
@@ -1283,7 +1334,7 @@ function __wbg_get_imports() {
         }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
             // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 73, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_fdf1da2e33ce5bc3___convert__closures_____invoke___wasm_bindgen_fdf1da2e33ce5bc3___JsValue__core_7d5f0a2ba6a62c33___result__Result_____wasm_bindgen_fdf1da2e33ce5bc3___JsError___true_);
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_c56e9cce34d01716___convert__closures_____invoke___wasm_bindgen_c56e9cce34d01716___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c56e9cce34d01716___JsError___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0) {
@@ -1316,15 +1367,15 @@ function __wbg_get_imports() {
     };
 }
 
-function wasm_bindgen_fdf1da2e33ce5bc3___convert__closures_____invoke___wasm_bindgen_fdf1da2e33ce5bc3___JsValue__core_7d5f0a2ba6a62c33___result__Result_____wasm_bindgen_fdf1da2e33ce5bc3___JsError___true_(arg0, arg1, arg2) {
-    const ret = wasm.wasm_bindgen_fdf1da2e33ce5bc3___convert__closures_____invoke___wasm_bindgen_fdf1da2e33ce5bc3___JsValue__core_7d5f0a2ba6a62c33___result__Result_____wasm_bindgen_fdf1da2e33ce5bc3___JsError___true_(arg0, arg1, arg2);
+function wasm_bindgen_c56e9cce34d01716___convert__closures_____invoke___wasm_bindgen_c56e9cce34d01716___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c56e9cce34d01716___JsError___true_(arg0, arg1, arg2) {
+    const ret = wasm.wasm_bindgen_c56e9cce34d01716___convert__closures_____invoke___wasm_bindgen_c56e9cce34d01716___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c56e9cce34d01716___JsError___true_(arg0, arg1, arg2);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
 }
 
-function wasm_bindgen_fdf1da2e33ce5bc3___convert__closures_____invoke___js_sys_fdd07d1817e7878c___Function_fn_wasm_bindgen_fdf1da2e33ce5bc3___JsValue_____wasm_bindgen_fdf1da2e33ce5bc3___sys__Undefined___js_sys_fdd07d1817e7878c___Function_fn_wasm_bindgen_fdf1da2e33ce5bc3___JsValue_____wasm_bindgen_fdf1da2e33ce5bc3___sys__Undefined_______true_(arg0, arg1, arg2, arg3) {
-    wasm.wasm_bindgen_fdf1da2e33ce5bc3___convert__closures_____invoke___js_sys_fdd07d1817e7878c___Function_fn_wasm_bindgen_fdf1da2e33ce5bc3___JsValue_____wasm_bindgen_fdf1da2e33ce5bc3___sys__Undefined___js_sys_fdd07d1817e7878c___Function_fn_wasm_bindgen_fdf1da2e33ce5bc3___JsValue_____wasm_bindgen_fdf1da2e33ce5bc3___sys__Undefined_______true_(arg0, arg1, arg2, arg3);
+function wasm_bindgen_c56e9cce34d01716___convert__closures_____invoke___js_sys_c0f345517363ad9c___Function_fn_wasm_bindgen_c56e9cce34d01716___JsValue_____wasm_bindgen_c56e9cce34d01716___sys__Undefined___js_sys_c0f345517363ad9c___Function_fn_wasm_bindgen_c56e9cce34d01716___JsValue_____wasm_bindgen_c56e9cce34d01716___sys__Undefined_______true_(arg0, arg1, arg2, arg3) {
+    wasm.wasm_bindgen_c56e9cce34d01716___convert__closures_____invoke___js_sys_c0f345517363ad9c___Function_fn_wasm_bindgen_c56e9cce34d01716___JsValue_____wasm_bindgen_c56e9cce34d01716___sys__Undefined___js_sys_c0f345517363ad9c___Function_fn_wasm_bindgen_c56e9cce34d01716___JsValue_____wasm_bindgen_c56e9cce34d01716___sys__Undefined_______true_(arg0, arg1, arg2, arg3);
 }
 
 
@@ -1564,6 +1615,13 @@ function makeMutClosure(arg0, arg1, f) {
     };
     CLOSURE_DTORS.register(real, state, state);
     return real;
+}
+
+function passArrayF32ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 4, 4) >>> 0;
+    getFloat32ArrayMemory0().set(arg, ptr / 4);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
 }
 
 function passStringToWasm0(arg, malloc, realloc) {

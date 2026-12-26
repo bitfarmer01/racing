@@ -16,9 +16,12 @@ test('ordinal suffixes', () => {
   assert.deepEqual([1, 2, 3, 4, 11, 12, 13, 21, 22].map(ordinal), ['st', 'nd', 'rd', 'th', 'th', 'th', 'th', 'st', 'nd']);
 });
 
-test('cue triples decode in order', () => {
-  const cues = decodeCues(new Float32Array([CUE.LAP, 1, 61.5, CUE.OVERTAKE, 1, 0]));
-  assert.deepEqual(cues, [{ code: CUE.LAP, a: 1, b: 61.5 }, { code: CUE.OVERTAKE, a: 1, b: 0 }]);
+test('cues decode in order, with where they came from', () => {
+  const cues = decodeCues(new Float32Array([CUE.LAP, 1, 61.5, 0, 0, CUE.RIVAL_HIT, 2, 0.5, -0.75, 12]));
+  assert.deepEqual(cues, [
+    { code: CUE.LAP, a: 1, b: 61.5, pan: 0, dist: 0 },
+    { code: CUE.RIVAL_HIT, a: 2, b: 0.5, pan: -0.75, dist: 12 },
+  ]);
 });
 
 test('track and standings lists parse', () => {

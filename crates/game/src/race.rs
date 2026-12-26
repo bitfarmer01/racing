@@ -39,6 +39,11 @@ const GUARD_BREAK_SOAK: f32 = 0.6;
 /// A feint is pulled this far into its wind-up, and leaves this recovery.
 const FEINT_PULL: f32 = 0.7;
 const FEINT_RECOVER: f32 = 0.18;
+/// A rival's tell: how long it holds a cocked fist, boot or weapon before
+/// the strike itself. Long enough to see and answer; the strike is as quick
+/// as ever once it goes, and the player's own strikes have no tell at all.
+const TELL_PUNCH: f32 = 0.30;
+const TELL_KICK: f32 = 0.38;
 /// How long a rider rocks after a clean blow.
 pub const FLINCH_SECS: f32 = 0.45;
 /// Guard: how fast it comes up, how much of a hit it soaks, and how soon
@@ -97,6 +102,15 @@ impl WeaponKind {
         match self {
             WeaponKind::Club => (0.42, 0.18),
             WeaponKind::Chain => (0.34, 0.13),
+        }
+    }
+
+    /// How long a rival winds one up before swinging it: the heavier, the
+    /// longer.
+    fn tell(self) -> f32 {
+        match self {
+            WeaponKind::Club => 0.42,
+            WeaponKind::Chain => 0.34,
         }
     }
 
@@ -210,6 +224,21 @@ pub enum EventKind {
         /// 0..1 how heavy the blow was.
         weight: f32,
     },
+    /// This bike's rider cocked a strike and will let it go in `secs`.
+    /// `at_player` when the player is the one it is squaring up to.
+    WindUp {
+        kick: bool,
+        weapon: Option<WeaponKind>,
+        /// Which side of its own bike it is aimed at: -1 left, 1 right.
+        side: f32,
+        secs: f32,
+        at_player: bool,
+    },
+    /// This bike's strike left its hands, whether or not it connects.
+    Swung {
+        kick: bool,
+        weapon: Option<WeaponKind>,
+    },
     /// A kick smashed through this bike's raised guard.
     GuardBroken {
         attacker: usize,
@@ -286,6 +315,18 @@ impl Strike {
     }
 }
 
+/// A strike a rival has cocked but not yet thrown.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tell {
+    pub kind: Strike,
+    pub feint: bool,
+    /// Which side it will go: -1 left, 1 right.
+    pub side: f32,
+    /// Seconds until the swing starts, and how long the tell is in all.
+    pub left: f32,
+    pub total: f32,
+}
+
 #[derive(Debug, Clone)]
 pub struct Racer {
     pub name: &'static str,
@@ -305,6 +346,8 @@ pub struct Racer {
     pub swing_total: f32,
     pub swing_hit_at: f32,
     pub swing_feint: bool,
+    /// The strike it is winding up, if any (rivals only).
+    pub tell: Option<Tell>,
     /// Strikes started, so a watcher can tell one wind-up from the next.
     pub swing_no: u32,
     /// Rocked by a blow: seconds left of the flinch, and which way.
@@ -341,6 +384,7 @@ impl Racer {
             swing_total: SWING_SECS,
             swing_hit_at: SWING_HIT_AT,
             swing_feint: false,
+            tell: None,
             swing_no: 0,
             flinch: 0.0,
             flinch_side: 1.0,
@@ -371,6 +415,16 @@ impl Racer {
         (self.swing > 0.0).then(|| 1.0 - self.swing / self.swing_total)
     }
 
+    /// 0..1 how far the coming strike is cocked: up in a beat, then held
+    /// until it goes.
+    pub fn cocked(&self) -> f32 {
+        const RAISE: f32 = 0.11;
+        self.tell.map_or(0.0, |t| {
+            let x = ((t.total - t.left) / RAISE.min(t.total * 0.6)).clamp(0.0, 1.0);
+            1.0 - (1.0 - x) * (1.0 - x)
+        })
+    }
+
     pub fn guarding(&self) -> bool {
         self.guard > 0.5
     }
@@ -385,6 +439,15 @@ impl Racer {
         match (kind, self.weapon) {
             (Strike::Punch, Some(w)) => w.kind.timing(),
             _ => (kind.secs(), kind.hit_at()),
+        }
+    }
+
+    /// How long a rival winds this strike up before it goes.
+    fn tell_secs(&self, kind: Strike) -> f32 {
+        match (kind, self.weapon) {
+            (Strike::Kick, _) => TELL_KICK,
+            (Strike::Punch, Some(w)) => w.kind.tell(),
+            (Strike::Punch, None) => TELL_PUNCH,
         }
     }
 
@@ -763,13 +826,24 @@ impl Race {
             if drafting {
                 bike.boost = (bike.boost + 0.06 * DT).min(1.0);
             }
-            if controls.kick && bike.is_riding() {
-                self.start_swing(i, Strike::Kick, false);
-            } else if controls.attack && bike.is_riding() {
-                self.start_swing(i, Strike::Punch, false);
-            } else if controls.feint && bike.is_riding() {
-                self.start_swing(i, Strike::Punch, true);
+            let wanted = if !bike.is_riding() {
+                None
+            } else if controls.kick {
+                Some((Strike::Kick, false))
+            } else if controls.attack {
+                Some((Strike::Punch, false))
+            } else if controls.feint {
+                Some((Strike::Punch, true))
+            } else {
+                None
+            };
+            match wanted {
+                // The player's strikes go the moment they are asked for.
+                Some((kind, feint)) if i == PLAYER => self.start_swing(i, kind, feint),
+                Some((kind, feint)) => self.wind_up(i, kind, feint),
+                None => {}
             }
+            self.step_tell(i);
             let bike = &mut self.bikes[i];
             let fx = bike.step(&self.track, &controls, DT);
             if fx.wall_hit > 2.0 {
@@ -793,7 +867,10 @@ impl Race {
         let mut view = FightView {
             foe: None,
             balance: r.balance,
-            can_strike: r.swing <= 0.0 && r.attack_cooldown <= 0.0 && r.flinch <= 0.0,
+            can_strike: r.swing <= 0.0
+                && r.tell.is_none()
+                && r.attack_cooldown <= 0.0
+                && r.flinch <= 0.0,
             punch_reach: r.strike_stats(Strike::Punch).0.end,
             kick_reach: r.strike_stats(Strike::Kick).0.end,
             armed: r.weapon.is_some(),
@@ -832,14 +909,72 @@ impl Race {
         view
     }
 
-    fn start_swing(&mut self, i: usize, kind: Strike, feint: bool) {
+    /// Rival `i` cocks a strike: everyone gets to see it coming. It commits
+    /// to a side now, so riding clear before it goes makes it miss.
+    fn wind_up(&mut self, i: usize, kind: Strike, feint: bool) {
         let r = &self.racers[i];
-        if r.swing > 0.0 || r.attack_cooldown > 0.0 {
+        if r.swing > 0.0 || r.tell.is_some() || r.attack_cooldown > 0.0 || r.flinch > 0.0 {
             return;
         }
-        // Swing towards the nearest bike alongside (default: right).
+        let (side, target) = self.swing_target(i);
+        let r = &mut self.racers[i];
+        // Slightly uneven, so it can't be answered on a beat.
+        let secs =
+            r.tell_secs(kind) * self.difficulty.tell_scale() * self.rng.next_f32_in(0.9, 1.15);
+        r.tell = Some(Tell {
+            kind,
+            feint,
+            side,
+            left: secs,
+            total: secs,
+        });
+        let weapon = match kind {
+            Strike::Punch => r.weapon.map(|w| w.kind),
+            Strike::Kick => None,
+        };
+        self.push(
+            i,
+            EventKind::WindUp {
+                kick: kind == Strike::Kick,
+                weapon,
+                side,
+                secs,
+                at_player: target == Some(PLAYER),
+            },
+        );
+    }
+
+    /// Runs rival `i`'s tell down and lets the strike go at the end of it.
+    /// Being knocked off or rocked by a blow on the way spoils it.
+    fn step_tell(&mut self, i: usize) {
+        let riding = self.bikes[i].is_riding();
+        let r = &mut self.racers[i];
+        let Some(t) = r.tell.as_mut() else { return };
+        if !riding || r.flinch > 0.0 {
+            r.tell = None;
+            r.attack_cooldown = r.attack_cooldown.max(0.4);
+            return;
+        }
+        t.left -= DT;
+        if t.left > 0.0 {
+            return;
+        }
+        let t = *t;
+        r.tell = None;
+        self.start_swing(i, t.kind, t.feint);
+        let r = &mut self.racers[i];
+        r.swing_side = t.side;
+        // The wind-up came out of its own time: rivals strike as often as
+        // they would without one.
+        r.attack_cooldown = (r.attack_cooldown - t.total).max(r.swing_total);
+    }
+
+    /// Which way a swing from `i` goes (-1 left, 1 right) and at whom: the
+    /// nearest bike alongside, or the right if there is none.
+    fn swing_target(&self, i: usize) -> (f32, Option<usize>) {
         let me = &self.bikes[i];
         let mut side = 1.0;
+        let mut target = None;
         let mut best = f32::MAX;
         for (j, o) in self.bikes.iter().enumerate() {
             if j == i || !o.is_solid() {
@@ -849,6 +984,7 @@ impl Race {
             let d = rel.length();
             if d < best && d < 4.0 {
                 best = d;
+                target = Some(j);
                 side = if rel.dot(me.right()) >= 0.0 {
                     1.0
                 } else {
@@ -856,6 +992,15 @@ impl Race {
                 };
             }
         }
+        (side, target)
+    }
+
+    fn start_swing(&mut self, i: usize, kind: Strike, feint: bool) {
+        let r = &self.racers[i];
+        if r.swing > 0.0 || r.attack_cooldown > 0.0 {
+            return;
+        }
+        let (side, _) = self.swing_target(i);
         let r = &mut self.racers[i];
         let (total, hit_at) = r.timing(kind);
         r.swing = total;
@@ -871,6 +1016,19 @@ impl Race {
                 Strike::Punch => ATTACK_COOLDOWN,
                 Strike::Kick => KICK_COOLDOWN,
             };
+        if !feint {
+            let weapon = match kind {
+                Strike::Punch => r.weapon.map(|w| w.kind),
+                Strike::Kick => None,
+            };
+            self.push(
+                i,
+                EventKind::Swung {
+                    kick: kind == Strike::Kick,
+                    weapon,
+                },
+            );
+        }
     }
 
     fn combat(&mut self) {
@@ -1508,6 +1666,150 @@ mod tests {
         );
         assert_eq!(race.racers[PLAYER].balance, 100.0);
         assert!(race.racers[1].balance < 100.0);
+    }
+
+    /// Rival 1 winds up a strike at the player; runs until it is over.
+    /// Returns events with the tick each came on.
+    fn threatened(
+        race: &mut Race,
+        kind: Strike,
+        feint: bool,
+        mut act: impl FnMut(&mut Race, usize) -> Controls,
+    ) -> Vec<(usize, EventKind)> {
+        race.wind_up(1, kind, feint);
+        let mut seen: Vec<_> = race.events.iter().map(|e| (0, e.kind)).collect();
+        for k in 0..150 {
+            let c = act(race, k);
+            race.tick(&c);
+            seen.extend(race.events.iter().map(|e| (k + 1, e.kind)));
+        }
+        seen
+    }
+
+    fn tick_of(seen: &[(usize, EventKind)], f: impl Fn(&EventKind) -> bool) -> Option<usize> {
+        seen.iter().find(|(_, e)| f(e)).map(|(k, _)| *k)
+    }
+
+    #[test]
+    fn a_rival_shows_its_strike_before_it_goes() {
+        for kind in [Strike::Punch, Strike::Kick] {
+            let mut race = duel();
+            // Neither bike rides off: this is about the timing.
+            let (me, it) = (race.bikes[PLAYER].clone(), race.bikes[1].clone());
+            let seen = threatened(&mut race, kind, false, |race, _| {
+                race.bikes[PLAYER] = me.clone();
+                race.bikes[1] = it.clone();
+                Controls::default()
+            });
+            let shown = seen.iter().find_map(|(_, e)| match e {
+                EventKind::WindUp {
+                    side,
+                    secs,
+                    at_player,
+                    ..
+                } => Some((*side, *secs, *at_player)),
+                _ => None,
+            });
+            let (side, secs, at_player) = shown.expect("wind-up");
+            assert_eq!(side, -1.0, "the player is on its left");
+            assert!(at_player);
+            let hit = tick_of(&seen, |e| matches!(e, EventKind::Hit { attacker: 1, .. }))
+                .expect("it lands on a player who does nothing");
+            let warned = hit as f32 * DT;
+            // Time to see it and answer, without dragging.
+            assert!(warned > 0.33 && warned < 0.7, "{kind:?}: {warned}");
+            // The strike itself is as quick as the player's own.
+            assert!((warned - secs - kind.hit_at()).abs() < 3.0 * DT, "{warned}");
+        }
+    }
+
+    #[test]
+    fn the_players_own_strikes_have_no_wind_up() {
+        let mut race = duel();
+        let seen = run(
+            &mut race,
+            Controls {
+                attack: true,
+                ..Controls::default()
+            },
+            0,
+        );
+        assert!(race.racers[PLAYER].swinging());
+        assert!(seen
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::Swung { kick: false, .. })));
+        assert!(!seen
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::WindUp { .. })));
+    }
+
+    #[test]
+    fn a_wind_up_can_be_parried_dodged_or_knocked_out_of_them() {
+        // A guard raised a human moment (0.28 s) after it cocks: parried.
+        let mut race = duel();
+        let seen = threatened(&mut race, Strike::Punch, false, |_, k| Controls {
+            block: k as f32 * DT > 0.28,
+            ..Controls::default()
+        });
+        assert!(
+            tick_of(&seen, |e| *e == EventKind::Parried { attacker: 1 }).is_some(),
+            "{seen:?}"
+        );
+        // Ridden clear of before it goes: it cuts air.
+        let mut race = duel();
+        let seen = threatened(&mut race, Strike::Kick, false, |race, k| {
+            if k == 20 {
+                let right = race.bikes[PLAYER].right();
+                race.bikes[PLAYER].pos.x -= right.x * 3.0;
+                race.bikes[PLAYER].pos.z -= right.y * 3.0;
+            }
+            Controls::default()
+        });
+        assert!(tick_of(&seen, |e| matches!(e, EventKind::Swung { .. })).is_some());
+        assert!(tick_of(&seen, |e| matches!(e, EventKind::Hit { .. })).is_none());
+        // Beaten to it: the player's punch lands first and it never goes.
+        let mut race = duel();
+        let seen = threatened(&mut race, Strike::Kick, false, |_, k| Controls {
+            attack: k == 5,
+            ..Controls::default()
+        });
+        assert!(tick_of(&seen, |e| matches!(
+            e,
+            EventKind::Hit {
+                attacker: PLAYER,
+                ..
+            }
+        ))
+        .is_some());
+        assert!(tick_of(&seen, |e| matches!(
+            e,
+            EventKind::Hit { attacker: 1, .. } | EventKind::Swung { kick: true, .. }
+        ))
+        .is_none());
+        assert!(race.racers[1].tell.is_none());
+    }
+
+    #[test]
+    fn a_feint_looks_like_a_punch_until_it_is_pulled() {
+        let mut race = duel();
+        let mut cocked = 0.0f32;
+        let seen = threatened(&mut race, Strike::Punch, true, |race, _| {
+            cocked = cocked.max(race.racers[1].cocked());
+            Controls::default()
+        });
+        assert_eq!(cocked, 1.0);
+        assert!(tick_of(&seen, |e| matches!(e, EventKind::WindUp { .. })).is_some());
+        assert!(tick_of(&seen, |e| matches!(
+            e,
+            EventKind::Hit { .. } | EventKind::Swung { .. }
+        ))
+        .is_none());
+    }
+
+    #[test]
+    fn harder_rivals_give_less_warning() {
+        let [e, n, h] = Difficulty::ALL.map(Difficulty::tell_scale);
+        assert!(e > n && n > h && h > 0.6, "{e} {n} {h}");
     }
 
     #[test]

@@ -79,6 +79,15 @@ test('combat cues get their words', () => {
   assert.deepEqual(direct({ code: CUE.LAUNCH, a: 0, b: 0 }, hud()).toast, ['Wheelspin', 'bad']);
 });
 
+test('wind-ups warn, and rivals are heard but not announced', () => {
+  assert.deepEqual(direct({ code: CUE.THREAT, a: 1, b: 0.38 }, hud()).threat, ['kick', 0.38]);
+  assert.equal(direct({ code: CUE.SWOOSH, a: 2, b: 0 }, hud()).swoosh, 'club');
+  for (const code of [CUE.RIVAL_HIT, CUE.RIVAL_CRASH, CUE.RIVAL_CONTACT, CUE.SWOOSH]) {
+    assert.equal(direct({ code, a: 1, b: 0.5 }, hud()).toast, undefined);
+  }
+  assert.equal(direct({ code: CUE.GHOST_SAVED, a: 1, b: 70 }, hud()).ghost, 1);
+});
+
 test('weapons and hunters get their words', () => {
   assert.deepEqual(direct({ code: CUE.ARMED, a: 2, b: 0 }, hud()).toast, ['Chain grabbed', 'best']);
   assert.deepEqual(direct({ code: CUE.DISARMED, a: 0, b: 0 }, hud()).toast, ['Weapon gone', 'bad']);

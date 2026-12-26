@@ -191,7 +191,7 @@ class Gfx {
 
   // ------------------------------------------------------------ frame --
 
-  render(f, dt) {
+  render(f, dt, falls = null) {
     const cam = this.camera;
     cam.position.set(f[F.CAM_POS], f[F.CAM_POS + 1], f[F.CAM_POS + 2]);
     cam.up.set(f[F.CAM_UP], f[F.CAM_UP + 1], f[F.CAM_UP + 2]);
@@ -208,7 +208,7 @@ class Gfx {
     const time = f[F.TIME];
     ATMO.uTime.value = time;
     PROP_UNIFORMS.uStartLights.value = f[F.START_LIGHTS];
-    this.bikes.update(f);
+    this.bikes.update(f, falls);
     this.particles.update(f);
     this.sun.update(cam);
 
@@ -326,8 +326,30 @@ export class Game {
   frame(dt, throttle, brake, steer, analog, boost, attack, kick, block) {
     const cues = this.sim.frame(dt, throttle, brake, steer, analog, boost, attack, kick, block);
     this.syncWorld();
-    this.gfx.render(this.sim.frame_state(), dt);
+    this.gfx.render(this.sim.frame_state(), dt, this.sim.falls());
     return cues;
+  }
+
+  // Rivals within earshot (crates/web/src/export.rs, heard).
+  heard() {
+    return this.sim.heard();
+  }
+
+  // Ghost laps: flat arrays the page stores and hands back.
+  set_ghost(data) {
+    return this.sim.set_ghost(data);
+  }
+
+  ghost(kind) {
+    return this.sim.ghost(kind);
+  }
+
+  show_ghost(on) {
+    this.sim.show_ghost(on);
+  }
+
+  ghost_point() {
+    return this.sim.ghost_point();
   }
 
   hud() {

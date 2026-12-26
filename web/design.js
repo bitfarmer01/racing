@@ -65,7 +65,12 @@ const place = (h) => `${h[HUD.POSITION]}${ordinal(h[HUD.POSITION])}`;
 //   flash: 0..1              edge flash strength (skipped for reduced motion)
 //   sound: [hz, secs, wave, gain]
 //   impact: [blow, weight]   a struck sound: 'fist' | 'kick' | 'club' | 'chain', 0..1
+//   swoosh: blow             a strike cutting the air
+//   threat: [blow, secs]     a rival beside you is winding up: warn on that side
+//   crash: true              a bike going down
+//   ghost: kind              store this lap (0 opening, 1 flying) as the ghost
 //   finished: true           the race is over for the player
+// Sounds are played from where the cue happened (its pan and distance).
 export const DIRECTION = {
   [CUE.WALL]: (c) => ({
     flash: Math.min(0.8, 0.2 + c.a / 40),
@@ -106,6 +111,15 @@ export const DIRECTION = {
   [CUE.DISARMED]: () => ({ toast: ['Weapon gone', 'bad'], sound: [150, 0.1, 'square', 0.25] }),
   // a = rival's bike index; the loader adds `name` (cues carry indices).
   [CUE.HUNTED]: (c) => ({ toast: [`${c.name || 'A rival'} is coming for you`, 'bad'], sound: [300, 0.18, 'sawtooth', 0.2] }),
+  // A rival beside you cocked a strike: a = blow, b = seconds until it goes.
+  [CUE.THREAT]: (c) => ({ threat: [BLOWS[c.a] || 'fist', c.b] }),
+  [CUE.SWOOSH]: (c) => ({ swoosh: BLOWS[c.a] || 'fist' }),
+  // Rivals' own scraps, heard from where they are.
+  [CUE.RIVAL_HIT]: (c) => ({ impact: [BLOWS[c.a] || 'fist', c.b * 0.8] }),
+  [CUE.RIVAL_CRASH]: () => ({ crash: true }),
+  [CUE.RIVAL_CONTACT]: (c) => ({ sound: [105, 0.07, 'square', Math.min(0.22, 0.06 + c.a / 80)] }),
+  // a = 0 the opening lap, 1 a flying lap; b = its time.
+  [CUE.GHOST_SAVED]: (c) => ({ ghost: c.a, toast: ['New ghost to beat', 'best'] }),
   [CUE.CRASH]: () => ({ sound: [55, 0.3, 'sawtooth', 0.5] }),
   [CUE.LAP]: (c, h) => {
     const best = h[HUD.BEST_LAP];

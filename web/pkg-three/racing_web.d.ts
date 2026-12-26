@@ -7,21 +7,47 @@ export class Sim {
     bike_points(): Float32Array;
     cycle_camera(): number;
     /**
-     * Advances `dt` seconds of play. Returns cues as (code, a, b).
+     * Riders on the ground (layout in `export::falls`).
+     */
+    falls(): Float32Array;
+    /**
+     * Advances `dt` seconds of play. Returns cues (layout in [`pack_cues`]).
      */
     frame(dt: number, throttle: number, brake: number, steer: number, analog_steer: boolean, boost: boolean, attack: boolean, kick: boolean, block: boolean): Float32Array;
     /**
      * What to draw this frame (layout in `export::pack_frame`).
      */
     frame_state(): Float32Array;
+    /**
+     * The best lap on record, to store: 0 the opening lap, 1 a flying
+     * one. Empty if there is none.
+     */
+    ghost(kind: number): Float32Array;
+    /**
+     * The ghost as an x,z pair for the minimap, or empty.
+     */
+    ghost_point(): Float32Array;
+    /**
+     * Rivals within earshot (layout in `export::heard`).
+     */
+    heard(): Float32Array;
     hud(): Float32Array;
     /**
      * Loads `slug` (or the first track) in attract mode.
      */
     constructor(slug: string);
     racer_name(i: number): string;
+    /**
+     * Loads a stored best lap for this circuit to race against, after
+     * `start_race`. False if it is damaged or no longer fits.
+     */
+    set_ghost(data: Float32Array | number[]): boolean;
     set_paused(paused: boolean): void;
     show(slug: string): void;
+    /**
+     * Shows or hides the ghost and the time against it.
+     */
+    show_ghost(on: boolean): void;
     standings(): string;
     start_race(slug: string, difficulty: string, engine: number, handling: number, armour: number): void;
     track(): string;
@@ -98,13 +124,19 @@ export interface InitOutput {
     readonly backend_name: () => [number, number];
     readonly sim_bike_points: (a: number) => [number, number];
     readonly sim_cycle_camera: (a: number) => number;
+    readonly sim_falls: (a: number) => [number, number];
     readonly sim_frame: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number];
     readonly sim_frame_state: (a: number) => [number, number];
+    readonly sim_ghost: (a: number, b: number) => [number, number];
+    readonly sim_ghost_point: (a: number) => [number, number];
+    readonly sim_heard: (a: number) => [number, number];
     readonly sim_hud: (a: number) => [number, number];
     readonly sim_new: (a: number, b: number) => number;
     readonly sim_racer_name: (a: number, b: number) => [number, number];
+    readonly sim_set_ghost: (a: number, b: number, c: number) => number;
     readonly sim_set_paused: (a: number, b: number) => void;
     readonly sim_show: (a: number, b: number, c: number) => void;
+    readonly sim_show_ghost: (a: number, b: number) => void;
     readonly sim_standings: (a: number) => [number, number];
     readonly sim_start_race: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly sim_track: (a: number) => [number, number];

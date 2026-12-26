@@ -1,3 +1,5 @@
+import { RivalEngines, decodeHeard } from './rival-audio.js';
+
 // Web Audio for the shell, derived entirely from state the loader already
 // sees: the engine tone tracks the same km/h figure the HUD renders, cues
 // hang off the rider-state bitmask / stamina bar / countdown overlay, and the
@@ -59,6 +61,7 @@ export class RaceAudio {
     this.layers = [];
     this.cues = [];
     this.lastCueAt = {};
+    this.rivals = null;
   }
 
   // Called from the first user-gesture engagement (click / keydown on the
@@ -73,6 +76,7 @@ export class RaceAudio {
       this.master.gain.value = this.muted ? 0 : 0.5;
       this.master.connect(this.ctx.destination);
       this.startEngine();
+      this.rivals = new RivalEngines(this.ctx, this.master, RaceAudio.coreFreq);
     }
     if (this.ctx.state === 'suspended') this.ctx.resume();
   }
@@ -237,8 +241,36 @@ export class RaceAudio {
     return this.engineSpectrumBuf;
   }
 
-  // One short pitched blip; used for countdown and combat cues.
-  blip(freq, duration, type = 'square', gain = 0.35) {
+  // Where a one-off sound goes: straight to the mix for the player's own, or
+  // panned to its side, quieter and duller with distance.
+  static at(pan = 0, dist = 0) {
+    return { pan: Math.max(-1, Math.min(1, pan)) * 0.85, gain: 1 / (1 + (Math.max(0, dist - 1.5) / 11) ** 1.3), dull: dist > 12 };
+  }
+
+  output(place) {
+    if (!place || !(place.pan || place.dist)) return this.master;
+    const { pan, gain, dull } = RaceAudio.at(place.pan, place.dist);
+    const g = this.ctx.createGain();
+    g.gain.value = gain;
+    let node = g;
+    if (dull) {
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = Math.max(500, 5000 - 90 * place.dist);
+      node = node.connect(f);
+    }
+    if (this.ctx.createStereoPanner) {
+      const p = this.ctx.createStereoPanner();
+      p.pan.value = pan;
+      node = node.connect(p);
+    }
+    node.connect(this.master);
+    return g;
+  }
+
+  // One short pitched blip; used for countdown and combat cues. `place` is
+  // { pan, dist } for sounds that come from somewhere.
+  blip(freq, duration, type = 'square', gain = 0.35, place = null) {
     if (!this.ctx) return;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -247,7 +279,7 @@ export class RaceAudio {
     osc.frequency.setValueAtTime(freq, t);
     g.gain.setValueAtTime(gain, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + duration);
-    osc.connect(g).connect(this.master);
+    osc.connect(g).connect(this.output(place));
     osc.start(t);
     osc.stop(t + duration);
   }
@@ -265,7 +297,7 @@ export class RaceAudio {
   //   - stamina drop > 0.08 in one frame -> hit thud (a landed punch or kick)
   //   - zone id change between frames -> soft two-note marker
   //   - countdown second change -> red-light beep, green light chirp
-  update({ speedKmh, state, stamina, countingDown, countdownSecs, paused, finished, rpm, throttle, zone }) {
+  update({ speedKmh, state, stamina, countingDown, countdownSecs, paused, finished, rpm, throttle, zone, rivals = null }) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     const load = throttle === 'accelerate' || throttle === 'brake' ? throttle : 'coast';
@@ -299,6 +331,8 @@ export class RaceAudio {
     this.whineOsc.frequency.setTargetAtTime(whineFreq, t, 0.05);
     const whineGain = running ? RaceAudio.whineLevel(coreFreq, load) : 0;
     this.whineGain.gain.setTargetAtTime(whineGain, t, 0.08);
+
+    this.rivals?.update(decodeHeard(rivals), running);
 
     // Probe surface: the layer levels the tests (and any browser-side
     // probe) read back from diagnostics().
@@ -394,8 +428,9 @@ export class RaceAudio {
   // A struck sound: a body thump plus a texture for what did the hitting.
   // fist: a short snap; kick: a deep thud; club: a low wooden thunk;
   // chain: a metallic rattle. weight 0..1 scales loudness and depth.
-  impact(blow = 'fist', weight = 0.5) {
+  impact(blow = 'fist', weight = 0.5, place = null) {
     if (!this.ctx) return;
+    const out = this.output(place);
     const t = this.ctx.currentTime;
     const w = Math.max(0, Math.min(1, weight));
     const shape = {
@@ -414,7 +449,7 @@ export class RaceAudio {
     osc.frequency.exponentialRampToValueAtTime(shape.to, t + shape.secs);
     g.gain.setValueAtTime(loud, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + shape.secs);
-    osc.connect(g).connect(this.master);
+    osc.connect(g).connect(out);
     osc.start(t);
     osc.stop(t + shape.secs);
     // Texture: filtered noise; the chain's comes in a few quick links.
@@ -434,13 +469,56 @@ export class RaceAudio {
     filter.frequency.value = shape.cutoff;
     const ng = this.ctx.createGain();
     ng.gain.value = loud * 0.8;
-    src.connect(filter).connect(ng).connect(this.master);
+    src.connect(filter).connect(ng).connect(out);
     src.start(t);
     // A club's knock: one hard click on top.
-    if (blow === 'club') this.blip(230, 0.03, 'square', loud * 0.35);
+    if (blow === 'club') this.blip(230, 0.03, 'square', loud * 0.35, place);
   }
 
-  crash() {
+  // Filtered noise with a moving band: the shape of swishes and scrapes.
+  sweep({ from, to, secs, gain, q = 1.2, attack = 0.3 }, place) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * secs));
+    const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const u = i / len;
+      const env = u < attack ? u / attack : ((1 - u) / (1 - attack)) ** 1.5;
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    const band = this.ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.Q.value = q;
+    band.frequency.setValueAtTime(from, t);
+    band.frequency.exponentialRampToValueAtTime(to, t + secs);
+    const g = this.ctx.createGain();
+    g.gain.value = gain;
+    src.connect(band).connect(g).connect(this.output(place));
+    src.start(t);
+  }
+
+  // A strike cutting the air, heard whether or not it lands.
+  swoosh(blow = 'fist', place = null) {
+    const shape = {
+      fist: { from: 700, to: 1700, secs: 0.12, gain: 0.16 },
+      kick: { from: 380, to: 900, secs: 0.2, gain: 0.22 },
+      club: { from: 260, to: 700, secs: 0.24, gain: 0.3 },
+      chain: { from: 1500, to: 3400, secs: 0.2, gain: 0.18, q: 3 },
+    }[blow];
+    if (shape) this.sweep(shape, place);
+  }
+
+  // A rival beside you winding up: a quick rising rasp on its side, lower
+  // for a kick, which a guard won't stop.
+  threat(blow = 'fist', place = null) {
+    const low = blow === 'kick';
+    this.sweep({ from: low ? 420 : 900, to: low ? 1100 : 2600, secs: 0.16, gain: 0.5, q: 4, attack: 0.75 }, place);
+  }
+
+  crash(place = null) {
     if (!this.ctx) return;
     // Filtered noise burst reads as a skid-and-impact far better than a tone.
     const len = Math.floor(this.ctx.sampleRate * 0.5);
@@ -456,7 +534,7 @@ export class RaceAudio {
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.value = 700;
-    src.connect(filter).connect(g).connect(this.master);
+    src.connect(filter).connect(g).connect(this.output(place));
     src.start();
   }
 
@@ -478,6 +556,7 @@ export class RaceAudio {
       muted: this.muted,
       layers: this.layers.map((layer) => ({ ...layer })),
       cues: this.cues.slice(),
+      rivals: this.rivals ? this.rivals.diagnostics() : [],
     };
   }
 }
