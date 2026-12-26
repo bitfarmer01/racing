@@ -24,6 +24,10 @@ pub const RUNOFF: f32 = 8.5;
 pub const CREST_RADIUS: f32 = 300.0;
 /// Steepest climb the road is allowed, rise over run.
 const MAX_GRADE: f32 = 0.085;
+/// The land keeps its plain shape this close to the centreline, and carries
+/// the theme's full extra relief from this far out.
+const RELIEF_FROM: f32 = 70.0;
+const RELIEF_FULL: f32 = 260.0;
 /// Spatial-hash cell for nearest-sample queries.
 const CELL: f32 = 24.0;
 /// The longest straight on each circuit opens out by this much each side.
@@ -413,12 +417,19 @@ impl Track {
     pub fn ground_height(&self, x: f32, z: f32) -> f32 {
         let p = Vec2::new(x, z);
         let natural = self.def.theme.natural_height(x, z);
-        match self.nearest_index(p, 70.0) {
+        match self.nearest_index(p, RELIEF_FULL) {
             Some(i) => {
-                let tp = self.refine(p, i);
-                self.blend_ground(natural, &tp)
+                let s = &self.samples[i];
+                let d = p.distance(Vec2::new(s.pos.x, s.pos.z));
+                if d < RELIEF_FROM {
+                    let tp = self.refine(p, i);
+                    self.blend_ground(natural, &tp)
+                } else {
+                    let w = smoothstep(RELIEF_FROM, RELIEF_FULL, d);
+                    natural + self.def.theme.relief(x, z) * w
+                }
             }
-            None => natural,
+            None => natural + self.def.theme.relief(x, z),
         }
     }
 
@@ -459,7 +470,7 @@ impl Track {
                     h - 0.12 * (1.0 - smoothstep(1.5, 6.0, edge))
                 }
             }
-            None => natural,
+            None => self.ground_height(x, z),
         }
     }
 

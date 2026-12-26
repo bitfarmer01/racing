@@ -12,9 +12,10 @@ import { Baker, CARDS, GROUND_LAYERS, LAYERS, SINGLES } from './bake.js';
 import { Bikes } from './bike.js';
 import { F, T, VERTEX_STRIDE } from './layout.js';
 import { Sun, installShadowFade } from './lights.js';
+import { setMsaa } from './materials.js';
 import { Particles } from './particles.js';
 import { Post } from './post.js';
-import { PROP_UNIFORMS, buildProps } from './props.js';
+import { PROP_UNIFORMS, PropLibrary, buildProps } from './props.js';
 import { Water } from './water.js';
 import {
   WORLD_UNIFORMS,
@@ -56,6 +57,7 @@ class Gfx {
     renderer.setPixelRatio(1);
     this.renderer = renderer;
     this.quality = pickQuality();
+    setMsaa(this.quality >= 2);
     installFogChunks();
     installShadowFade();
 
@@ -86,6 +88,7 @@ class Gfx {
       plain: plainMaterial(),
     };
 
+    this.library = new PropLibrary(renderer, tex, this.quality);
     this.bikes = new Bikes(scene, tex);
     this.particles = new Particles(scene);
     this.post = new Post(renderer, scene, this.camera, this.quality);
@@ -111,13 +114,17 @@ class Gfx {
       indices: w.indices,
       ranges: w.ranges,
       props: w.props,
+      tufts: w.tufts,
       theme: w.theme,
     };
     w.free();
-    for (const o of [this.world, this.props]) {
-      if (!o) continue;
-      this.scene.remove(o);
-      o.traverse((m) => m.geometry && m.geometry.dispose());
+    if (this.world) {
+      this.scene.remove(this.world);
+      this.world.traverse((m) => m.geometry && m.geometry.dispose());
+    }
+    if (this.props) {
+      this.scene.remove(this.props.group);
+      this.props.dispose();
     }
     if (this.water) {
       this.scene.remove(this.water);
@@ -134,8 +141,8 @@ class Gfx {
 
     this.world = buildWorld(data, this.materials);
     this.scene.add(this.world);
-    this.props = buildProps(data, this.tex, theme);
-    this.scene.add(this.props);
+    this.props = buildProps(data, this.library, theme);
+    this.scene.add(this.props.group);
 
     // Water: the flat sheet the circuit exports at the theme's level.
     const r = data.ranges;
@@ -162,7 +169,8 @@ class Gfx {
     if (this.env) this.env.dispose();
     this.env = makeEnvironment(this.renderer);
     this.scene.environment = this.env;
-    this.scene.environmentIntensity = 0.6;
+    // The canyon road lies in shade at dusk: lean on the bright sky there.
+    this.scene.environmentIntensity = [0.68, 0.62, 1.15][theme[T.LANDFORM]];
 
     this.post.setTheme([theme[T.GRADE], theme[T.GRADE + 1], theme[T.GRADE + 2]], theme[T.LANDFORM], theme[T.EXPOSURE]);
     this.cut = true;
@@ -211,6 +219,7 @@ class Gfx {
     this.bikes.update(f);
     this.particles.update(f);
     this.sun.update(cam);
+    this.props.update(cam);
 
     if (this.water) {
       if (this.quality >= 2) this.water.updateReflection(this.scene, cam, [this.sky, this.particles.smoke.mesh, this.particles.glow.mesh]);

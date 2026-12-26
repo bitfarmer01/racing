@@ -265,6 +265,15 @@ export class WorldData {
     /**
      * @returns {Float32Array}
      */
+    get tufts() {
+        const ret = wasm.__wbg_get_worlddata_tufts(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * @returns {Float32Array}
+     */
     get vertices() {
         const ret = wasm.__wbg_get_worlddata_vertices(this.__wbg_ptr);
         var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
@@ -318,6 +327,14 @@ export class WorldData {
         const ptr0 = passArrayF32ToWasm0(arg0, wasm.__wbindgen_malloc);
         const len0 = WASM_VECTOR_LEN;
         wasm.__wbg_set_worlddata_theme(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
+     * @param {Float32Array | number[]} arg0
+     */
+    set tufts(arg0) {
+        const ptr0 = passArrayF32ToWasm0(arg0, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.__wbg_set_worlddata_tufts(this.__wbg_ptr, ptr0, len0);
     }
     /**
      * @param {Float32Array | number[]} arg0

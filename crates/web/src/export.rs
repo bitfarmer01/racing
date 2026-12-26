@@ -5,11 +5,13 @@
 //! plain number arrays whose layouts are fixed here and mirrored in
 //! `web/gfx/src/layout.js` (a test pins the strides).
 
+use game::roadside::{self, Dressing};
 use game::scenery::{self, PropKind};
 use game::theme::{Landform, TreeStyle};
 use game::track::{Track, RUNOFF};
+use glam::{Vec2, Vec3};
 use render::mesh::kind;
-use render::world::WorldGeometry;
+use render::world::{WorldGeometry, TERRAIN_EXTENT, TERRAIN_MARGIN, TERRAIN_STEP};
 use render::{BikeDraw, Particle, ParticleKind};
 use runtime::Session;
 
@@ -23,6 +25,8 @@ pub const PARTICLE_STRIDE: usize = 13;
 pub const VERTEX_STRIDE: usize = 8;
 /// Floats per prop in [`props`].
 pub const PROP_STRIDE: usize = 8;
+/// Floats per grass clump in [`verge`].
+pub const TUFT_STRIDE: usize = 5;
 /// Floats per centreline sample in [`track_samples`].
 pub const SAMPLE_STRIDE: usize = 10;
 
@@ -35,8 +39,8 @@ pub struct World {
     pub attrs: Vec<u8>,
     /// Triangles of the terrain, road dressing and water, in that order.
     pub indices: Vec<u32>,
-    /// (first index, index count) for terrain, road, water.
-    pub ranges: [u32; 6],
+    /// (first index, index count) for terrain, road, water, backdrop.
+    pub ranges: [u32; 8],
 }
 
 /// Builds the static world for `track` and keeps only the parts the
@@ -58,29 +62,112 @@ pub fn world(track: &Track) -> World {
     let mut vertices = Vec::new();
     let mut attrs = Vec::new();
     let mut indices = Vec::new();
-    let mut ranges = [0u32; 6];
+    let mut ranges = [0u32; 8];
+    // Beyond the fine-grained core the land comes from [`backdrop`], so
+    // drop the core mesh's stretched outer cells.
+    let (lo, hi) = core_bounds(track);
+    let inside = |i: u32| {
+        let p = geo.mesh.vertices[i as usize].pos;
+        let e = 0.01;
+        p[0] >= lo.x - e && p[0] <= hi.x + e && p[2] >= lo.y - e && p[2] <= hi.y + e
+    };
     for (k, (first, count)) in [(tf, tc), (rf, rc), (wf, wc)].into_iter().enumerate() {
         ranges[k * 2] = indices.len() as u32;
-        for &i in &geo.mesh.indices[first as usize..(first + count) as usize] {
-            let slot = &mut remap[i as usize];
-            if *slot == u32::MAX {
-                *slot = (vertices.len() / VERTEX_STRIDE) as u32;
-                let v = &geo.mesh.vertices[i as usize];
-                vertices.extend_from_slice(&v.pos);
-                vertices.extend_from_slice(&v.nrm);
-                vertices.extend_from_slice(&v.uv);
-                attrs.extend_from_slice(&v.color);
-                attrs.extend_from_slice(&v.mat);
+        for tri in geo.mesh.indices[first as usize..(first + count) as usize].chunks_exact(3) {
+            if k == 0 && !tri.iter().all(|&i| inside(i)) {
+                continue;
             }
-            indices.push(*slot);
+            for &i in tri {
+                let slot = &mut remap[i as usize];
+                if *slot == u32::MAX {
+                    *slot = (vertices.len() / VERTEX_STRIDE) as u32;
+                    let v = &geo.mesh.vertices[i as usize];
+                    vertices.extend_from_slice(&v.pos);
+                    vertices.extend_from_slice(&v.nrm);
+                    vertices.extend_from_slice(&v.uv);
+                    attrs.extend_from_slice(&v.color);
+                    attrs.extend_from_slice(&v.mat);
+                }
+                indices.push(*slot);
+            }
         }
-        ranges[k * 2 + 1] = count;
+        ranges[k * 2 + 1] = indices.len() as u32 - ranges[k * 2];
     }
+    ranges[6] = indices.len() as u32;
+    backdrop(track, &mut vertices, &mut attrs, &mut indices);
+    ranges[7] = indices.len() as u32 - ranges[6];
     World {
         vertices,
         attrs,
         indices,
         ranges,
+    }
+}
+
+/// Bounds of the terrain mesh's fine-grained core in (x, z).
+fn core_bounds(track: &Track) -> (Vec2, Vec2) {
+    let (lo, hi) = track.bounds();
+    let m = Vec2::splat(TERRAIN_MARGIN);
+    (lo - m, hi + m)
+}
+
+/// The land from the edge of the core out to the horizon: rings of the
+/// core's own boundary scaled outwards, so the seam matches vertex for
+/// vertex and the mesh stays evenly fine in angle however far out it is.
+/// Mountains and cliffs keep their shape instead of melting into the few
+/// long cells the classic renderer's grid has out there.
+fn backdrop(track: &Track, vertices: &mut Vec<f32>, attrs: &mut Vec<u8>, indices: &mut Vec<u32>) {
+    let theme = track.def.theme;
+    let (lo, hi) = core_bounds(track);
+    let c = (lo + hi) * 0.5;
+    // The same subdivision as the core mesh's edges, walked round once.
+    let steps = |a: f32, b: f32| ((b - a) / TERRAIN_STEP).ceil() as usize;
+    let (nx, nz) = (steps(lo.x, hi.x), steps(lo.y, hi.y));
+    let (sx, sz) = ((hi.x - lo.x) / nx as f32, (hi.y - lo.y) / nz as f32);
+    let mut rim: Vec<Vec2> = Vec::with_capacity(2 * (nx + nz));
+    rim.extend((0..nx).map(|i| Vec2::new(lo.x + i as f32 * sx, lo.y)));
+    rim.extend((0..nz).map(|i| Vec2::new(hi.x, lo.y + i as f32 * sz)));
+    rim.extend((0..nx).map(|i| Vec2::new(hi.x - i as f32 * sx, hi.y)));
+    rim.extend((0..nz).map(|i| Vec2::new(lo.x, hi.y - i as f32 * sz)));
+    let n = rim.len();
+    // Ring distances: fine at first, never coarser than 52 m.
+    let half = (hi - lo).min_element() * 0.5;
+    let mut rings = vec![0.0f32];
+    let (mut d, mut step) = (0.0, 6.0f32);
+    while d < TERRAIN_EXTENT {
+        d += step;
+        rings.push(d);
+        step = (step * 1.07).min(52.0);
+    }
+    let base = (vertices.len() / VERTEX_STRIDE) as u32;
+    let pos: Vec<Vec3> = rings
+        .iter()
+        .flat_map(|d| {
+            let k = 1.0 + d / half;
+            rim.iter().map(move |p| c + (*p - c) * k)
+        })
+        .map(|p| Vec3::new(p.x, theme.natural_height(p.x, p.y) + theme.relief(p.x, p.y), p.y))
+        .collect();
+    let mut nrm = vec![Vec3::ZERO; pos.len()];
+    for r in 0..rings.len() - 1 {
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let (a, b) = (r * n + i, r * n + j);
+            let (d, e) = (a + n, b + n);
+            for t in [[a, b, e], [a, e, d]] {
+                let f = (pos[t[1]] - pos[t[0]]).cross(pos[t[2]] - pos[t[0]]);
+                let f = if f.y < 0.0 { -f } else { f };
+                for v in t {
+                    nrm[v] += f;
+                    indices.push(base + v as u32);
+                }
+            }
+        }
+    }
+    for (p, q) in pos.iter().zip(&nrm) {
+        let q = q.normalize_or(Vec3::Y);
+        vertices.extend_from_slice(&[p.x, p.y, p.z, q.x, q.y, q.z, p.x, p.z]);
+        attrs.extend_from_slice(&[0, 0, 0, 255, kind::TERRAIN, 235, 0, 0]);
     }
 }
 
@@ -110,21 +197,62 @@ pub fn prop_code(kind: PropKind) -> f32 {
     }
 }
 
+/// Prop variant codes for the roadside dressing, after [`prop_code`]'s.
+pub fn dressing_code(kind: Dressing) -> f32 {
+    match kind {
+        Dressing::Tree(t) => prop_code(PropKind::Tree(t)),
+        Dressing::Boulder => prop_code(PropKind::Rock),
+        Dressing::Cypress => 9.0,
+        Dressing::StonePine => 10.0,
+        Dressing::Bush => 11.0,
+        Dressing::Agave => 12.0,
+        Dressing::Board => 13.0,
+        Dressing::Chevron => 14.0,
+        Dressing::Distance => 15.0,
+        Dressing::Billboard => 16.0,
+        Dressing::House => 17.0,
+        Dressing::Shop => 18.0,
+        Dressing::Pole => 19.0,
+        Dressing::Arch => 20.0,
+        Dressing::Crowd => 21.0,
+        Dressing::Tyres => 22.0,
+        Dressing::Marker => 23.0,
+        Dressing::Fence => 24.0,
+        Dressing::Rail => 25.0,
+        Dressing::Landmark => 26.0,
+        Dressing::Boat => 27.0,
+    }
+}
+
+/// Verge grass as [`TUFT_STRIDE`] floats a clump: x, y, z, scale, tint.
+pub fn verge(track: &Track) -> Vec<f32> {
+    roadside::verge(track)
+        .iter()
+        .flat_map(|t| [t.pos.x, t.pos.y, t.pos.z, t.scale, t.tint])
+        .collect()
+}
+
 /// Trackside dressing as `PROP_STRIDE` floats each: variant, x, y, z, yaw,
 /// scale (the gantry's is the road's half width), tint, wind phase.
 pub fn props(track: &Track) -> Vec<f32> {
     let mut out = Vec::new();
-    for p in scenery::generate(track) {
+    let mut put = |code: f32, pos: Vec3, yaw: f32, scale: f32, tint: f32| {
         out.extend_from_slice(&[
-            prop_code(p.kind),
-            p.pos.x,
-            p.pos.y,
-            p.pos.z,
-            p.yaw,
-            p.scale,
-            p.tint,
-            (p.pos.x * 0.37 + p.pos.z * 0.21) % std::f32::consts::TAU,
+            code,
+            pos.x,
+            pos.y,
+            pos.z,
+            yaw,
+            scale,
+            tint,
+            (pos.x * 0.37 + pos.z * 0.21) % std::f32::consts::TAU,
         ]);
+    };
+    for p in scenery::generate(track) {
+        put(prop_code(p.kind), p.pos, p.yaw, p.scale, p.tint);
+    }
+    for p in roadside::generate(track) {
+        put(dressing_code(p.kind), p.pos, p.yaw, p.scale, p.tint);
     }
     out
 }
@@ -294,8 +422,10 @@ mod tests {
             assert!(w.indices.iter().all(|&i| i < nv));
             assert!(w.ranges[1] > 0 && w.ranges[3] > 0, "terrain and road");
             assert_eq!(w.ranges[2], w.ranges[0] + w.ranges[1]);
+            assert_eq!(w.ranges[6], w.ranges[4] + w.ranges[5]);
+            assert!(w.ranges[7] > 0, "backdrop");
             assert_eq!(
-                (w.ranges[4] + w.ranges[5]) as usize,
+                (w.ranges[6] + w.ranges[7]) as usize,
                 w.indices.len(),
                 "ranges cover every index"
             );
@@ -329,6 +459,7 @@ mod tests {
             ("PARTICLE_STRIDE", PARTICLE_STRIDE),
             ("VERTEX_STRIDE", VERTEX_STRIDE),
             ("PROP_STRIDE", PROP_STRIDE),
+            ("TUFT_STRIDE", TUFT_STRIDE),
             ("SAMPLE_STRIDE", SAMPLE_STRIDE),
         ] {
             assert!(

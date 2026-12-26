@@ -52,6 +52,8 @@ export class WorldData {
     set samples(value: Float32Array | number[]);
     get theme(): Float32Array;
     set theme(value: Float32Array | number[]);
+    get tufts(): Float32Array;
+    set tufts(value: Float32Array | number[]);
     get vertices(): Float32Array;
     set vertices(value: Float32Array | number[]);
 }
@@ -85,6 +87,7 @@ export interface InitOutput {
     readonly __wbg_get_worlddata_ranges: (a: number) => [number, number];
     readonly __wbg_get_worlddata_samples: (a: number) => [number, number];
     readonly __wbg_get_worlddata_theme: (a: number) => [number, number];
+    readonly __wbg_get_worlddata_tufts: (a: number) => [number, number];
     readonly __wbg_get_worlddata_vertices: (a: number) => [number, number];
     readonly __wbg_set_worlddata_attrs: (a: number, b: number, c: number) => void;
     readonly __wbg_set_worlddata_indices: (a: number, b: number, c: number) => void;
@@ -92,6 +95,7 @@ export interface InitOutput {
     readonly __wbg_set_worlddata_ranges: (a: number, b: number, c: number) => void;
     readonly __wbg_set_worlddata_samples: (a: number, b: number, c: number) => void;
     readonly __wbg_set_worlddata_theme: (a: number, b: number, c: number) => void;
+    readonly __wbg_set_worlddata_tufts: (a: number, b: number, c: number) => void;
     readonly __wbg_set_worlddata_vertices: (a: number, b: number, c: number) => void;
     readonly __wbg_sim_free: (a: number, b: number) => void;
     readonly __wbg_worlddata_free: (a: number, b: number) => void;

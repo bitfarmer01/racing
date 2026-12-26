@@ -142,6 +142,10 @@ pub fn generate(track: &Track) -> Vec<Prop> {
             if h < theme.water_level + 1.2 || h > theme.snow_line - 10.0 {
                 continue;
             }
+            // Nothing grows on top of the canyon's buttes and mesas.
+            if theme.landform == crate::theme::Landform::Canyon && h > 45.0 {
+                continue;
+            }
             // Forest patches, denser near the road to sell speed, thinning far out.
             let forest = fbm(x * 0.006, z * 0.006, 3, seed ^ 0x7ee) * 0.5 + 0.5;
             let near_boost = 1.0 - smoothstep(20.0, 120.0, edge);
