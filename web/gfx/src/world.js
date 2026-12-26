@@ -33,6 +33,7 @@ export const WORLD_UNIFORMS = {
   uLampEnd: { value: 1000 },
   uHalfWidth: { value: 6 },
   uWet: { value: 0 },
+  uNight: { value: 0 },
   uLandform: { value: 0 },
   uTrackLength: { value: 1000 },
   uGridStart: { value: 0 },

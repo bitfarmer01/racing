@@ -11,6 +11,8 @@ import { ATMO, SkyDome, installFogChunks, makeEnvironment, setTheme as setAtmosp
 import { Baker, CARDS, GROUND_LAYERS, LAYERS, SINGLES } from './bake.js';
 import { Bikes } from './bike.js';
 import { F, T, VERTEX_STRIDE } from './layout.js';
+import { loadMachine } from './machine.js';
+import { loadRider } from './rider.js';
 import { Sun, installShadowFade } from './lights.js';
 import { setMsaa } from './materials.js';
 import { Particles } from './particles.js';
@@ -266,6 +268,8 @@ export function backend_name() {
 export class Game {
   static async boot(canvas, slug) {
     if (!wasm) await init();
+    const assets = new URL('./assets/', import.meta.url);
+    await Promise.all([loadMachine(assets), loadRider(assets)]);
     const g = new Game();
     g.gfx = new Gfx(canvas);
     g.sim = new wasm.Sim(slug || '');
