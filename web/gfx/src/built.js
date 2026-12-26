@@ -4,6 +4,7 @@
 // solids and share a single material, whose surface is chosen per vertex.
 
 import * as THREE from 'three';
+import { LAMP_UNPACK } from './glsl.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { withAtmosphere } from './atmosphere.js';
 import { beam, box, cyl, rng, tube } from './shapes.js';
@@ -644,12 +645,12 @@ export function kitMaterial(signs, uniforms, shared, noise) {
     (shader) => {
       Object.assign(shader.uniforms, shared, uniforms, { tSigns: { value: signs } });
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', `#include <common>\nattribute vec3 aCol;\nattribute vec4 aMat;\nattribute vec4 aProp;\nuniform float uLampH;\n${PARS}`)
+        .replace('#include <common>', `#include <common>\nattribute vec3 aCol;\nattribute vec4 aMat;\nattribute vec4 aProp;\n${LAMP_UNPACK}\n${PARS}`)
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
 vKCol = aCol; vKMat = aMat; vKUv = uv; vKPos = position; vKNrm = normal; vKTint = aProp.x;
-vKLamp = aProp.w * (1.0 - smoothstep(3.0, 9.0, position.y));`,
+vKLamp = lampOn(aProp.w) * (1.0 - smoothstep(3.0, 9.0, position.y));`,
         );
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\n${PARS}\nuniform sampler2D tSigns;\nuniform float uWet, uNight, uLamp;\n${noise}`)
@@ -664,7 +665,7 @@ vKLamp = aProp.w * (1.0 - smoothstep(3.0, 9.0, position.y));`,
           '#include <emissivemap_fragment>',
           `#include <emissivemap_fragment>
 totalEmissiveRadiance += diffuseColor.rgb * kGlow * (0.06 + uNight * 1.7);
-totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.68, 0.38) * vKLamp * uLamp;`,
+totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.68, 0.38) * vKLamp;`,
         );
     },
     'kit',

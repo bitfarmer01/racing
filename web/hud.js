@@ -36,6 +36,19 @@ export function pickDifficulty(stored) {
   return DIFFICULTIES.some((d) => d.slug === stored) ? stored : 'normal';
 }
 
+// Race conditions (web/gfx/src/weather.js): looks only, never grip.
+export const CONDITIONS = Object.freeze([
+  { slug: 'clear', name: 'Clear', blurb: 'The track at its own hour' },
+  { slug: 'rain', name: 'Rain', blurb: 'Wet road, spray, low cloud' },
+  { slug: 'night', name: 'Night', blurb: 'Headlights under the stars' },
+  { slug: 'night-rain', name: 'Night rain', blurb: 'Lamps mirrored in the wet' },
+]);
+
+// A stored or linked slug if it names a condition, otherwise 'clear'.
+export function pickCondition(stored) {
+  return CONDITIONS.some((c) => c.slug === stored) ? stored : 'clear';
+}
+
 export const REDLINE_RPM = 12500;
 export const MAX_RPM = 14000;
 

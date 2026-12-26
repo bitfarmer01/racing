@@ -4,7 +4,7 @@
 // fields.js draws them with levels of detail.
 
 import * as THREE from 'three';
-import { NOISE } from './glsl.js';
+import { LAMP_UNPACK, NOISE } from './glsl.js';
 import { ATMO, SKY_GLSL, withAtmosphere } from './atmosphere.js';
 import * as built from './built.js';
 import { Field, albedoMaterial, bakeImpostor, impostorQuad } from './fields.js';
@@ -13,13 +13,14 @@ import { cutout, packed, patch } from './materials.js';
 import { PROP, PROP_STRIDE, T, TUFT_STRIDE } from './layout.js';
 import { beam, box, build, cyl, sway, tube } from './shapes.js';
 import { paintSigns } from './signs.js';
+import { floodlights } from './weather.js';
 import { WORLD_UNIFORMS } from './world.js';
 
 export const PROP_UNIFORMS = {
   uWind: { value: 1 },
   uStartLights: { value: 0 },
   uLampGlow: { value: 0 },
-  uNight: { value: 0 },
+  uNight: WORLD_UNIFORMS.uNight,
   uLeaf: { value: new THREE.Vector3(1, 1, 1) },
 };
 
@@ -32,6 +33,7 @@ export const LEAF = [[1.12, 1.02, 0.86], [0.95, 1.05, 0.95], [2.0, 1.22, 0.42]];
 const VERT_PARS = /* glsl */ `
 attribute float aSway;
 attribute vec4 aProp;
+${LAMP_UNPACK}
 uniform float uTime;
 uniform float uWind;
 varying vec4 vProp;
@@ -40,7 +42,7 @@ varying float vSway;
 `;
 
 const VERT_WIND = /* glsl */ `
-vProp = aProp;
+vProp = vec4(aProp.xyz, lampOn(aProp.w));
 vSway = aSway;
 {
   float t = uTime * 1.6 + aProp.y;
@@ -104,8 +106,8 @@ export const TREE_NEAR = 85;
 // Leaves and grass seen edge-on would otherwise mirror the whole sky and
 // turn white: only rain gives them a shine.
 const MATTE = /* glsl */ `#include <lights_physical_fragment>
-material.specularColor *= 0.12 + 0.88 * uWet;
-material.specularF90 *= 0.05 + 0.5 * uWet;`;
+material.specularColor *= 0.12 + 0.5 * uWet;
+material.specularF90 *= 0.05 + 0.12 * uWet;`;
 
 // Lamps, the wet and the sun shining through, for anything that grows.
 const LEAF_LIGHT = /* glsl */ `#include <emissivemap_fragment>
@@ -113,7 +115,7 @@ const LEAF_LIGHT = /* glsl */ `#include <emissivemap_fragment>
   vec3 vdir = normalize(vPWorld - cameraPosition);
   float back = pow(max(dot(vdir, uSunDir), 0.0), 3.0);
   totalEmissiveRadiance += diffuseColor.rgb * uSunColor * back * 0.2 * (0.35 + 0.65 * vSway) * leafDay;
-  totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.68, 0.38) * vProp.w * uLamp * 0.7;
+  totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.68, 0.38) * vProp.w * 0.7;
 }`;
 
 function foliageMaterial(cardTex, { hueShift = 0.12, tint = 0xffffff, bloom = null, fade = TREE_NEAR } = {}) {
@@ -171,6 +173,7 @@ function impostorMaterial(shot, { hueShift = 0.12, from = TREE_NEAR } = {}) {
         .replace('#include <common>', `#include <common>
 attribute vec4 iPos;
 attribute vec4 aProp;
+${LAMP_UNPACK}
 varying vec4 vProp;
 varying vec3 vPWorld;
 varying float vSway;
@@ -186,7 +189,7 @@ vRight = vec3(toCam.z, 0.0, -toCam.x);
 vToCam = toCam;
 vFade = smoothstep(${(from - 9).toFixed(1)}, ${(from + 1).toFixed(1)}, dist);
 vec3 transformed = iPos.xyz + (vRight * position.x * ${shot.half.toFixed(3)} + vec3(0.0, position.y * ${shot.height.toFixed(3)}, 0.0)) * iPos.w * step(0.001, vFade);
-vProp = aProp;
+vProp = vec4(aProp.xyz, lampOn(aProp.w));
 vSway = position.y;
 vPWorld = transformed;`);
       shader.fragmentShader = shader.fragmentShader
@@ -792,13 +795,18 @@ export function buildProps(data, library, theme) {
   const P = data.props;
   const count = P.length / PROP_STRIDE;
   const lamps = [];
+  const floods = [];
   const poles = [];
   for (let i = 0; i < count; i++) {
     const o = i * PROP_STRIDE;
     if (P[o] === PROP.LAMP) lamps.push([P[o + 1], P[o + 3]]);
+    if (P[o] === PROP.GANTRY) floods.push(...floodlights(P, o));
     if (P[o] === PROP.POLE) poles.push({ x: P[o + 1], y: P[o + 2], z: P[o + 3], yaw: P[o + 4], run: P[o + 5] });
   }
-  const lampAt = lampField(lamps);
+  // Street lamps and the straight's floodlights, in one number.
+  const lampE = lampField(lamps);
+  const floodE = lampField(floods);
+  const lampAt = (x, z) => 0.5 + lampE(x, z) + 10 * Math.round(Math.min(floodE(x, z) * 5, 1.4) * 20);
   // Instances by model; some kinds come in several shapes, chosen by tint.
   const variants = { [PROP.HOUSE]: 3, [PROP.SHOP]: 4 };
   const buckets = new Map();

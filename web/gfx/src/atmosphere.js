@@ -20,6 +20,12 @@ export const ATMO = {
   uWaterLevel: { value: 0 },
   uTime: { value: 0 },
   uSkyBoost: { value: 1 },
+  // Night: 1 when the moon stands in for the sun and the stars are out.
+  uDark: { value: 0 },
+  // Headlamps (xyz, on) and where they point; the street lamps in view.
+  uBeamPos: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+  uBeamDir: { value: Array.from({ length: 8 }, () => new THREE.Vector3(0, 0, -1)) },
+  uLampPos: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
 };
 
 export const SKY_GLSL = /* glsl */ `
@@ -33,6 +39,10 @@ uniform float uCloudCover;
 uniform float uWaterLevel;
 uniform float uTime;
 uniform float uSkyBoost;
+#ifndef HAVE_DARK
+#define HAVE_DARK
+uniform float uDark;
+#endif
 
 // Clear-sky radiance along 'dir' (no clouds, no sun disk).
 vec3 skyBase(vec3 dir) {
@@ -59,9 +69,32 @@ float cloudDensity(vec2 uv) {
   return c;
 }
 
+// Stars in cells on the faces of a cube, and a faint band of milk.
+vec3 starField(vec3 dir) {
+  vec3 a = abs(dir);
+  float m = max(a.x, max(a.y, a.z));
+  vec3 q = dir / m;
+  vec2 uv = m == a.x ? q.yz : m == a.y ? q.xz + 7.0 : q.xy + 13.0;
+  vec3 acc = vec3(0.0);
+  for (int k = 0; k < 2; k++) {
+    float f = k == 0 ? 60.0 : 130.0;
+    vec2 g = uv * f;
+    vec2 id = floor(g);
+    vec3 h = fract(sin(vec3(dot(id, vec2(127.1, 311.7)), dot(id, vec2(269.5, 183.3)), dot(id, vec2(419.2, 371.9))) + float(k)) * 43758.5453);
+    vec2 d = fract(g) - 0.2 - 0.6 * h.xy;
+    float r = length(d) / max((fwidth(g.x) + fwidth(g.y)) * 0.62, 0.03);
+    float mag = pow(h.z, k == 0 ? 110.0 : 48.0) * (k == 0 ? 3.6 : 0.9);
+    acc += mix(vec3(1.0, 0.82, 0.62), vec3(0.72, 0.85, 1.0), h.x) * mag * exp(-r * r * 5.0);
+  }
+  float band = dot(dir, normalize(vec3(0.42, 0.5, -0.76)));
+  acc += vec3(0.011, 0.012, 0.02) * exp(-band * band * 16.0) * smoothstep(0.3, 0.8, fbm3(dir.xz * 5.0 + dir.y * vec2(3.1, 4.7)));
+  return acc;
+}
+
 // Full sky: clouds and the sun disk on top of the base.
 vec3 skyFull(vec3 dir, float sunDisk) {
   vec3 col = skyBase(dir);
+  if (uDark > 0.0 && dir.y > 0.0 && sunDisk > 0.5) col += starField(dir) * smoothstep(0.02, 0.4, dir.y) * (1.0 - smoothstep(0.6, 0.95, uCloudCover));
   float mu = dot(dir, uSunDir);
   if (dir.y > 0.0) {
     vec2 uv = dir.xz / (dir.y + 0.1) * 1.4 + vec2(uTime * 0.004, uTime * 0.0015);
@@ -86,7 +119,16 @@ vec3 skyFull(vec3 dir, float sunDisk) {
     col += (uSunColor * 0.06 + uHorizon * 0.4) * ci * uSkyBoost;
   }
   float disk = smoothstep(0.99955, 0.99988, mu);
-  col += uSunColor * disk * 14.0 * sunDisk;
+  float veil = 1.0 - smoothstep(0.6, 0.95, uCloudCover);
+  if (uDark > 0.0) {
+    // The moon: bigger, softer, with a few dark seas and a halo.
+    disk = smoothstep(0.99955, 0.9997, mu);
+    vec3 t = normalize(cross(uSunDir, vec3(0.0, 1.0, 0.0)));
+    vec2 mp = vec2(dot(dir, t), dot(dir, cross(t, uSunDir))) * 60.0;
+    disk *= 0.45 + 0.75 * smoothstep(0.25, 0.65, fbm3(mp + 4.0));
+    col += uSunColor * (pow(max(mu, 0.0), 900.0) * 0.5 + pow(max(mu, 0.0), 90.0) * 0.12) * sunDisk * (0.4 + 0.6 * veil);
+  }
+  col += uSunColor * disk * 14.0 * sunDisk * veil;
   return col;
 }
 

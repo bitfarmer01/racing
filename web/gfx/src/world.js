@@ -34,6 +34,7 @@ export const WORLD_UNIFORMS = {
   uHalfWidth: { value: 6 },
   uWet: { value: 0 },
   uNight: { value: 0 },
+  uRain: { value: 0 },
   uLandform: { value: 0 },
   uTrackLength: { value: 1000 },
   uGridStart: { value: 0 },
@@ -48,7 +49,7 @@ ${ANTITILE}
 uniform sampler2DArray tGroundC;
 uniform sampler2DArray tGroundN;
 uniform vec3 uGrassTint, uDryTint, uRockTint, uSandTint;
-uniform float uLandform, uSnowLine, uWater, uLamp, uLampSpacing, uLampLateral, uLampEnd, uHalfWidth, uWet, uTrackLength, uGridStart;
+uniform float uLandform, uSnowLine, uWater, uLamp, uLampSpacing, uLampLateral, uLampEnd, uHalfWidth, uWet, uNight, uRain, uTrackLength, uGridStart;
 uniform vec4 uContacts[8];
 uniform float uContactW[8];
 
@@ -94,7 +95,7 @@ void addSurf(inout Surf acc, Surf s, float w) {
 
 // Warm pools under the street lamps, in road coordinates (s along, u across).
 vec3 lampLight(float s, float u, float wide) {
-  if (uLamp <= 0.0) return vec3(0.0);
+  if (uLamp + uNight <= 0.0) return vec3(0.0);
   float acc = 0.0;
   float k0 = floor(s / uLampSpacing);
   for (int i = 0; i < 2; i++) {
@@ -106,7 +107,11 @@ vec3 lampLight(float s, float u, float wide) {
     float r2 = dot(d, d) + 8.2 * 8.2;
     acc += on * 8.2 / (r2 * sqrt(r2)) * 320.0;
   }
-  return vec3(1.0, 0.68, 0.38) * acc * uLamp;
+  // By night the pools stand apart with dark road between them.
+  acc = mix(acc, acc * acc * 0.2 + acc * 0.22, uNight) * uLamp;
+  // The start straight has the grandstands' floodlights instead.
+  float home = 1.0 - smoothstep(45.0, 85.0, min(s, uTrackLength - 50.0 - s));
+  return vec3(1.0, 0.68, 0.38) * acc + vec3(1.0, 0.86, 0.68) * uNight * 1.15 * clamp(home, 0.0, 1.0);
 }
 
 // Soft darkening where each bike meets the ground (beyond the shadow map's
@@ -435,6 +440,7 @@ tn = normalize(mix(tn, vec3(0.0, 0.0, 1.0), paint * 0.7));
 
 // Wet road (by theme): darker, glossy, with puddles that mirror the sky.
 float puddle = 0.0;
+float wetness = 0.0;
 if (uWet > 0.0) {
   float pn = fbm3(wp.xz * 0.09 + 11.0);
   puddle = smoothstep(0.62 - uWet * 0.12, 0.7 - uWet * 0.12, pn - h * 0.18) * uWet;
@@ -443,6 +449,31 @@ if (uWet > 0.0) {
   rough = mix(rough, rough * 0.45, damp);
   rough = mix(rough, 0.03, puddle);
   tn = normalize(mix(tn, vec3(0.0, 0.0, 1.0), puddle));
+  wetness = clamp(damp * 0.62 + puddle * 0.55, 0.0, 1.0) * uWet;
+}
+// Raindrops landing: rings that spread and fade, a glint where each hits.
+float splash = 0.0;
+if (uRain > 0.0 && camDist < 34.0) {
+  float reach = 1.0 - smoothstep(16.0, 34.0, camDist);
+  vec2 ring = vec2(0.0);
+  for (int k = 0; k < 3; k++) {
+    float cell = k == 0 ? 0.34 : k == 1 ? 0.23 : 0.47;
+    vec2 g = wp.xz / cell + float(k) * 17.3;
+    vec2 id = floor(g);
+    vec3 r3 = fract(sin(vec3(dot(id, vec2(127.1, 311.7)), dot(id, vec2(269.5, 183.3)), dot(id, vec2(419.2, 71.9)))) * 43758.5453);
+    float t = uTime * (1.5 + r3.z) + r3.x * 9.0;
+    float turn = floor(t);
+    t = fract(t);
+    vec2 jit = fract(sin(vec2(dot(id + turn, vec2(12.9, 78.2)), dot(id - turn, vec2(39.3, 11.1)))) * 43758.5453);
+    vec2 d = fract(g) - 0.25 - 0.5 * jit;
+    float r = length(d);
+    float front = r - t * 0.25;
+    float wave = sin(front * 70.0) * exp(-front * front * 900.0) * (1.0 - t);
+    ring += d / max(r, 1e-3) * wave;
+    splash += smoothstep(0.045, 0.0, r) * step(t, 0.16);
+  }
+  tn = normalize(tn + vec3(ring * (0.12 + 0.5 * puddle) * reach, 0.0));
+  splash *= reach;
 }
 
 // Tangent frame: u across (right), s along the road.
@@ -487,8 +518,11 @@ export function roadMaterial() {
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        totalEmissiveRadiance += albedo * lampLight(s, u, hw - uHalfWidth);`,
-      );
+        totalEmissiveRadiance += albedo * lampLight(s, u, hw - uHalfWidth) + uHorizon * splash * 0.5;`,
+      )
+      // How wet it is rides in the alpha above one: post.js mirrors the
+      // scene in whatever says it is wet.
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = 1.0 + wetness;');
   };
   m.customProgramCacheKey = () => 'road';
   return withAtmosphere(m);

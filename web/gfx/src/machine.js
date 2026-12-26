@@ -292,7 +292,8 @@ const SURFACE = /* glsl */ `
 
 // The solid parts. `u` holds the bike's own uniforms.
 export function machineMaterial(u) {
-  const m = withAtmosphere(new THREE.MeshPhysicalMaterial({ roughness: 0.4, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.035, iridescence: 0 }));
+  const m = withAtmosphere(new THREE.MeshPhysicalMaterial({ roughness: 0.4, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.035 }));
+  m.defines.LAMP_LIT = '';
   return patch(
     m,
     (shader) => {

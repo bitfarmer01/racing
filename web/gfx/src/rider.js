@@ -67,6 +67,7 @@ export function suitMaterial(tex, u) {
     normalMap: ASSETS.relief,
     normalScale: new THREE.Vector2(1.25, 1.25),
   });
+  m.defines.LAMP_LIT = '';
   return patch(
     m,
     (shader) => {
