@@ -174,11 +174,7 @@ fn build_terrain(mesh: &mut MeshBuilder, track: &Track) -> Vec<Chunk> {
                     None => (track.ground_height(x, z), 0.0, 0.0),
                 }
             } else {
-                (
-                    theme.natural_height(x, z) + theme.relief(x, z),
-                    0.0,
-                    0.0,
-                )
+                (theme.natural_height(x, z) + theme.relief(x, z), 0.0, 0.0)
             };
             grid.vertex(Vec3::new(x, h, z), Vec3::Y, Vec2::new(x, z), &mat);
             // Raw channels (not colour): road proximity and gravel trap.

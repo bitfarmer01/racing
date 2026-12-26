@@ -266,6 +266,28 @@ function segment(mesh, a, b, face, scaleXZ = 1) {
   mesh.matrix.copy(_m);
 }
 
+// The simulation leans a bike about the line under its wheels. A real tyre
+// has width: it rolls over on to its shoulder, which would put the shoulder
+// under the road. How far each tyre must rise, by lean in steps of 0.05 rad,
+// from its cross-section (build_bike.py, wheels()).
+const LIFT = [0.061, 0.096].map((w) =>
+  Array.from({ length: 33 }, (_, i) => {
+    const lean = i * 0.05;
+    let up = 0;
+    for (let k = 0; k <= 60; k++) {
+      const a = (k / 60) * Math.PI * 0.5;
+      const drop = 0.063 * (1 - Math.max(Math.cos(a), 0) ** 0.72);
+      up = Math.max(up, w * Math.sin(a) * Math.sin(lean) - drop * Math.cos(lean));
+    }
+    return up;
+  }),
+);
+function tyreLift(wheel, lean) {
+  const t = Math.min(lean, 1.55) / 0.05;
+  const i = Math.floor(t);
+  return LIFT[wheel][i] + (LIFT[wheel][i + 1] - LIFT[wheel][i]) * (t - i);
+}
+
 // ------------------------------------------------------------ the rig --
 
 class Bike {
@@ -391,6 +413,15 @@ class Bike {
 
   update(f, o) {
     this.root.matrix.fromArray(f, o + B.MODEL);
+    // Set the bike on its tyres: up by the rear's rise, and the narrower
+    // front wheel down to the road by the difference.
+    const e = this.root.matrix.elements;
+    const lean = Math.atan2(Math.hypot(e[1], 0), Math.max(e[5], 0));
+    const rear = tyreLift(1, lean);
+    const fall = rear - tyreLift(0, lean);
+    e[13] += rear;
+    // World down, in the bike's own axes.
+    this.frontSteer.position.set(FRONT_AXLE.x - e[1] * fall, FRONT_AXLE.y - e[5] * fall, FRONT_AXLE.z - e[9] * fall);
     this.root.matrixWorldNeedsUpdate = true;
     this.setColors([f[o + B.PAINT], f[o + B.PAINT + 1], f[o + B.PAINT + 2]], [f[o + B.LEATHERS], f[o + B.LEATHERS + 1], f[o + B.LEATHERS + 2]]);
     this.u.uGhost.value = f[o + B.GHOST];

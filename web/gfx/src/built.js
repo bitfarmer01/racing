@@ -599,7 +599,11 @@ vec3 kBump = vec3(0.0); // tilt in the model's own space
     vec2 d = abs(fract(q) - 0.5);
     float aw = max(fwidth(q.x), 1e-3);
     float wire = max(smoothstep(0.42 - aw, 0.44, d.x), smoothstep(0.42 - aw, 0.44, d.y));
-    alpha = mix(wire, 0.24, smoothstep(0.35, 0.9, aw));
+    alpha = mix(wire, 0.24, smoothstep(0.12, 0.45, aw));
+    // Wires finer than a pixel would sparkle in the sun.
+    c *= mix(0.9, 0.45, smoothstep(0.03, 0.2, aw));
+    kRough = mix(kRough, 0.85, smoothstep(0.03, 0.2, aw));
+    kMetal *= 1.0 - smoothstep(0.03, 0.2, aw);
   } else if (sid >= 9 && sid <= 14) {
     vec2 uv = vKUv;
     float t = vKTint;

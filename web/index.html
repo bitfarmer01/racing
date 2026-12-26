@@ -156,6 +156,15 @@
     tr.me td { color: var(--gold); font-weight: 800; }
     .card .actions { justify-content: center; }
 
+    /* Short windows: keep the Race button on screen. */
+    @media (max-height: 860px) {
+      #menu { padding-top: 3vh; }
+      .brand { font-size: 64px; }
+      .tag { margin-top: 8px; }
+      .tracks { gap: 7px; }
+      .track:not(.sel) .b { display: none; }
+      .actions { margin-top: 14px; }
+    }
     @media (max-width: 720px) {
       #map { width: 130px; height: 130px; }
       #dash { width: 200px; }

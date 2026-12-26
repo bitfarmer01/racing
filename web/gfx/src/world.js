@@ -205,7 +205,7 @@ float snow = 0.0;
 if (uSnowLine > 0.0) {
   // Snow lies on ledges and in gullies well below where it covers all, and
   // the wind keeps the steepest faces bare whatever their height.
-  float ledge = texture(tGroundN, vec3((abs(gn.x) > abs(gn.z) ? wp.zy : wp.xy) / vec2(61.0, 47.0), ${L.ROCK}.0)).w;
+  float ledge = texture(tGroundN, vec3(mat2(0.8, 0.6, -0.6, 0.8) * (abs(gn.x) > abs(gn.z) ? wp.zy : wp.xy) / vec2(61.0, 47.0), ${L.ROCK}.0)).w;
   float reach = wp.y + (nz - 0.5) * 60.0 + (ledge - 0.5) * 90.0;
   float hold = 0.36 + 0.24 * smoothstep(uSnowLine, uSnowLine + 260.0, wp.y) + (ledge - 0.5) * 0.42;
   snow = smoothstep(uSnowLine - 12.0, uSnowLine + 34.0, reach) * (1.0 - smoothstep(hold - 0.07, hold + 0.07, slope));
@@ -241,15 +241,21 @@ vec3 rockN = normalize(gn + tnx * bw.x * 1.2 + tny * bw.y * 1.2 + tnz * bw.z * 1
 float bigW = smoothstep(60.0, 320.0, camDist);
 float bigH = 0.5;
 if (bigW > 0.0) {
-  Surf bx = layerAt(wp.zy / vec2(83.0, 71.0), ${L.ROCK}.0);
+  // Turned and bent, or the rock's own beds would rule the mountain with
+  // level lines at every repeat.
+  vec2 bend = vec2(vnoise(vec2(wp.x + wp.z, wp.y) * 0.013), vnoise(vec2(wp.y, wp.x - wp.z) * 0.011 + 5.0)) * 1.5;
+  const mat2 T1 = mat2(0.86, 0.51, -0.51, 0.86), T2 = mat2(0.6, -0.8, 0.8, 0.6);
+  Surf bx = layerAt(T1 * wp.zy / vec2(83.0, 71.0) + bend * 0.5, ${L.ROCK}.0);
   Surf by = layerAt(wp.xz / 90.0, ${L.ROCK}.0);
-  Surf bz = layerAt(wp.xy / vec2(83.0, 71.0), ${L.ROCK}.0);
-  Surf cx = layerAt(wp.zy / 23.0 + 0.4, ${L.ROCK}.0);
-  Surf cz = layerAt(wp.xy / 23.0 + 0.4, ${L.ROCK}.0);
+  Surf bz = layerAt(T1 * wp.xy / vec2(83.0, 71.0) + bend * 0.5, ${L.ROCK}.0);
+  Surf cx = layerAt(T2 * wp.zy / 23.0 + bend, ${L.ROCK}.0);
+  Surf cz = layerAt(T2 * wp.xy / 23.0 + bend, ${L.ROCK}.0);
+  bx.n.xy = bx.n.xy * T1; bz.n.xy = bz.n.xy * T1;
+  cx.n.xy = cx.n.xy * T2; cz.n.xy = cz.n.xy * T2;
   bigH = bx.h * bw.x + by.h * bw.y + bz.h * bw.z;
   vec3 b1 = vec3(0.0, bx.n.y, bx.n.x) * sign(gn.x) * bw.x + vec3(by.n.x, 0.0, by.n.y) * bw.y + vec3(bz.n.x, bz.n.y, 0.0) * sign(gn.z) * bw.z;
   vec3 b2 = vec3(0.0, cx.n.y, cx.n.x) * sign(gn.x) * bw.x + vec3(cz.n.x, cz.n.y, 0.0) * sign(gn.z) * bw.z;
-  rockN = normalize(rockN + (b1 * 1.0 + b2 * 0.6 * (1.0 - smoothstep(900.0, 2600.0, camDist))) * bigW);
+  rockN = normalize(rockN + (b1 * 1.0 + b2 * 0.45 * (1.0 - smoothstep(500.0, 1500.0, camDist))) * bigW);
   rock.albedo *= mix(1.0, 0.5 + 0.95 * bigH, bigW);
   rock.ao *= mix(1.0, 0.45 + 0.55 * smoothstep(0.1, 0.5, bigH), bigW);
 }

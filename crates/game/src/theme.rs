@@ -103,7 +103,8 @@ impl Theme {
             Landform::Coast => {
                 let far = smoothstep(500.0, 1500.0, z) + 0.6 * smoothstep(800.0, 2000.0, x.abs());
                 let land = smoothstep(-420.0, -150.0, z);
-                let mut h = (ridged(x * 0.0052, z * 0.0052, 4, s ^ 0x21) - 0.35) * 80.0 * far * land;
+                let mut h =
+                    (ridged(x * 0.0052, z * 0.0052, 4, s ^ 0x21) - 0.35) * 80.0 * far * land;
                 h += (ridged(x * 0.017, z * 0.017, 3, s ^ 0x22) - 0.4) * 12.0 * far * land;
                 // Steep islands well out to sea.
                 for (cx, cz, rad, top) in [
@@ -198,7 +199,8 @@ impl Theme {
                     let d = (dx * dx + dz * dz).sqrt();
                     if d < rad * 3.0 {
                         let a = dz.atan2(dx);
-                        let flute = fbm(a.cos() * 3.2 + k as f32, a.sin() * 3.2, 4, s ^ 0x62) * 0.42;
+                        let flute =
+                            fbm(a.cos() * 3.2 + k as f32, a.sin() * 3.2, 4, s ^ 0x62) * 0.42;
                         let u = d / (rad * (1.0 + flute));
                         let cap = 1.0 - smoothstep(0.93, 1.06, u);
                         let shelf = 1.0 - smoothstep(1.12, 1.24, u);

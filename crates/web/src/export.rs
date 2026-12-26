@@ -146,7 +146,13 @@ fn backdrop(track: &Track, vertices: &mut Vec<f32>, attrs: &mut Vec<u8>, indices
             let k = 1.0 + d / half;
             rim.iter().map(move |p| c + (*p - c) * k)
         })
-        .map(|p| Vec3::new(p.x, theme.natural_height(p.x, p.y) + theme.relief(p.x, p.y), p.y))
+        .map(|p| {
+            Vec3::new(
+                p.x,
+                theme.natural_height(p.x, p.y) + theme.relief(p.x, p.y),
+                p.y,
+            )
+        })
         .collect();
     let mut nrm = vec![Vec3::ZERO; pos.len()];
     for r in 0..rings.len() - 1 {

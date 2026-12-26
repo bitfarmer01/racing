@@ -118,11 +118,22 @@ throughout: a sky dome that also lights the scene (image-based light baked
 from it per circuit), a sun with soft shadows that follow the camera, height haze, and
 surfaces (asphalt, grass, rock, sand, snow, gravel, leather, tyre rubber,
 brushed and anodised metal) generated as tileable colour, normal and
-roughness maps on the GPU at load. Bikes and riders are modelled in code:
-full-face helmets with visors and team-colour graphics, race leathers with
-panels in each bike's paint, knee sliders and elbow pads. The post stack is
+roughness maps on the GPU at load. The superbike is sculpted offline from
+distance functions; the rider is a real human body in race leathers, boots
+and a full-face helmet, in each bike's colours. Each road is dressed close
+up: villas, chalets or a canyon town, dense trees, blade grass, signs,
+fences and crowds, with cliffs and peaks behind. The post stack is
 ambient occlusion (N8AO), motion blur, bloom, AgX tone mapping and a
 per-circuit colour grade, plus the game's own ink outlines and speed lines.
+
+**Conditions**, picked on the menu, race any track clear, in the rain, at
+night or on a rainy night. Rain wets the road into a mirror, fills puddles
+and throws spray off the wheels; night brings the moon, stars, street lamps
+and headlight beams. They change the look only: grip and rivals stay the
+same. `?conditions=night-rain` (or `rain`, `night`, `clear`) picks one from
+the address.
+
+![Night rain in the canyon](docs/screenshots/night-rain.jpg)
 
 One palette and one list of race events drive the scene, the post finish
 and the HUD: ink outlines drawn from the depth buffer, anime-style impact
@@ -146,7 +157,9 @@ minimap. See [docs/design-system.md](docs/design-system.md).
   one flat array per frame (camera, bikes, particles) and the static world
   once per circuit
 - `web/gfx` — the three.js renderer; `src/` is bundled into
-  `gfx.bundle.js` by `node build.mjs` (run `npm ci` there first)
+  `gfx.bundle.js` by `node build.mjs` (run `npm ci` there first);
+  `assets/` holds the bike, helmet and rider meshes, made by the Python
+  scripts in `tools/` (each says at its top how to run it)
 - `web/` — page, loader, HUD, menus, audio; `design.js` holds the page's
   half of the design system (tokens and the cue direction table)
 
@@ -182,13 +195,15 @@ the page with the console showing after shader changes.
 
 The three.js renderer's shaders are compiled by the browser alone, so
 `web/tests/gfx.chrome.test.mjs` runs the page in real Chrome: every circuit,
-a race started and left running, and it fails on any shader error, WebGL
+a race started and left running, each of the four conditions drawn, and it fails on any shader error, WebGL
 error, uncaught exception or console warning, or a blank frame. It needs a
 Chrome binary (software GL is enough) and is skipped without one:
 
 ```
 (cd web && CHROME=/path/to/chrome npm test)
 ```
+
+`TRACK=dusk-canyon` limits it to one circuit.
 
 ## Credits
 
@@ -201,3 +216,10 @@ Third-party code in the three.js renderer, bundled into
 
 Every texture, model and sky is generated in code in this repository, so
 there are no third-party art assets.
+
+The rider's body (`web/gfx/assets/rider.bin`) is made from the
+[MakeHuman](http://www.makehumancommunity.org/) base mesh, body shapes and
+skin weights, released under CC0 by Data Collection AB, Joel Palmius and
+Jonas Hauquier, taken from the npm package `ara3d-data` 1.4.0. Everything
+else (bikes, helmets, boots, buildings, plants, signs) is original; the
+brands on the signs are invented.

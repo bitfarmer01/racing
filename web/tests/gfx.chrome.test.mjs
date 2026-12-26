@@ -23,7 +23,8 @@ import { fileURLToPath } from 'node:url';
 
 const CHROME = process.env.CHROME;
 const WEB = fileURLToPath(new URL('..', import.meta.url));
-const TRACKS = ['golden-coast', 'alpine-lake', 'dusk-canyon'];
+// TRACK=dusk-canyon runs one circuit, so they can be checked side by side.
+const TRACKS = process.env.TRACK ? [process.env.TRACK] : ['golden-coast', 'alpine-lake', 'dusk-canyon'];
 const TYPES = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -32,6 +33,7 @@ const TYPES = {
   '.wasm': 'application/wasm',
   '.json': 'application/json',
   '.png': 'image/png',
+  '.webp': 'image/webp',
 };
 // Lines Chrome prints about the machine, not about the game.
 const BENIGN = [/WebGPU/i, /GPU stall due to ReadPixels/i, /Automatic fallback to software WebGL/i];
@@ -165,15 +167,16 @@ test('three.js renderer runs every circuit in Chrome with a clean console', { sk
       assert.equal(await evaluate(cdp, 'window.__racing.game.backend()'), 'three.js (WebGL2)', `${track}: wrong renderer`);
       // A real mouse click, so the page counts it as a user gesture (the
       // audio only starts after one).
-      const at = await evaluate(cdp, `(() => { const r = document.getElementById('start').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+      const at = await evaluate(cdp, `(() => { const b = document.getElementById('start'); b.scrollIntoView(); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
       for (const type of ['mousePressed', 'mouseReleased']) {
         await cdp.send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 });
       }
       // Let the race run: the countdown, the start and some racing.
       await evaluate(cdp, 'new Promise((ok) => setTimeout(ok, 8000))');
-      const frame = await evaluate(
-        cdp,
-        `(() => {
+      const look = () =>
+        evaluate(
+          cdp,
+          `(() => {
           const game = window.__racing.game;
           const g = game.gfx;
           // Draw a frame and read it back in the same task, before the
@@ -194,11 +197,17 @@ test('three.js renderer runs every circuit in Chrome with a clean console', { sk
           const mean = sum / n;
           return { err, mean, spread: Math.sqrt(Math.max(0, sum2 / n - mean * mean)), calls: g.stats[0] };
         })()`,
-      );
-      assert.equal(frame.err, 0, `${track}: WebGL error ${frame.err}`);
-      assert.ok(frame.calls > 50, `${track}: only ${frame.calls} draw calls`);
-      assert.ok(frame.mean > 20 && frame.mean < 235, `${track}: frame is blank (mean ${frame.mean.toFixed(1)})`);
-      assert.ok(frame.spread > 12, `${track}: frame is flat (spread ${frame.spread.toFixed(1)})`);
+        );
+      // The circuit as it is, then in the rain and at night.
+      for (const [sky, dim, flat] of [['clear', 20, 12], ['rain', 20, 8], ['night', 6, 6], ['night-rain', 5, 5]]) {
+        await evaluate(cdp, `window.__racing.game.set_conditions('${sky}')`);
+        const frame = await look();
+        const at = `${track}, ${sky}`;
+        assert.equal(frame.err, 0, `${at}: WebGL error ${frame.err}`);
+        assert.ok(frame.calls > 50, `${at}: only ${frame.calls} draw calls`);
+        assert.ok(frame.mean > dim && frame.mean < 235, `${at}: frame is blank (mean ${frame.mean.toFixed(1)})`);
+        assert.ok(frame.spread > flat, `${at}: frame is flat (spread ${frame.spread.toFixed(1)})`);
+      }
     }
     assert.deepEqual(problems, [], 'Chrome reported problems');
   } finally {

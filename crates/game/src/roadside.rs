@@ -130,9 +130,7 @@ impl Planner<'_> {
     /// stretch of road and not inside something big.
     fn can_stand(&self, p: Vec3, r: f32) -> bool {
         let q = Vec2::new(p.x, p.z);
-        p.y > self.track.def.theme.water_level + 1.2
-            && self.edge(q) > RUNOFF + r
-            && self.free(q, r)
+        p.y > self.track.def.theme.water_level + 1.2 && self.edge(q) > RUNOFF + r && self.free(q, r)
     }
 
     fn push(&mut self, kind: Dressing, pos: Vec3, yaw: f32, scale: f32, tint: f32) {
@@ -154,7 +152,12 @@ impl Planner<'_> {
 
 /// Yaw that turns a prop's local -z towards the road on `side`.
 fn facing_road(heading: f32, side: f32) -> f32 {
-    heading + if side > 0.0 { 0.0 } else { std::f32::consts::PI }
+    heading
+        + if side > 0.0 {
+            0.0
+        } else {
+            std::f32::consts::PI
+        }
 }
 
 pub fn generate(track: &Track) -> Vec<Item> {
@@ -296,8 +299,8 @@ fn houses(pl: &mut Planner, land: Landform) {
             if !pl.can_stand(p, 8.0) || pl.slope(p, 6.0) > 5.0 {
                 continue;
             }
-            let yaw = facing_road(track.frame_at(s).heading(), side)
-                + pl.rng.next_f32_in(-0.35, 0.35);
+            let yaw =
+                facing_road(track.frame_at(s).heading(), side) + pl.rng.next_f32_in(-0.35, 0.35);
             let tint = pl.rng.next_f32();
             let scale = pl.rng.next_f32_in(0.9, 1.2);
             pl.push(Dressing::House, p, yaw, scale, tint);
@@ -717,10 +720,7 @@ mod tests {
         for def in catalog() {
             let t = Track::build(*def);
             let items = generate(&t);
-            let arches: Vec<_> = items
-                .iter()
-                .filter(|i| i.kind == Dressing::Arch)
-                .collect();
+            let arches: Vec<_> = items.iter().filter(|i| i.kind == Dressing::Arch).collect();
             assert!(!arches.is_empty(), "{} has no arch", def.name);
             for a in arches {
                 let s = t.locate(Vec2::new(a.pos.x, a.pos.z)).s;
