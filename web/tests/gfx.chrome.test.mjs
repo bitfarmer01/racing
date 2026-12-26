@@ -8,6 +8,7 @@
 //
 // It needs a Chrome binary and is skipped without one:
 //   CHROME=/path/to/chrome npm run test:shell
+// TRACKS=golden-coast,dusk-canyon runs only those.
 // Software GL (SwiftShader) is enough, so it runs on machines with no GPU.
 // It talks to Chrome over the DevTools protocol with Node's own WebSocket,
 // so it adds no dependencies.
@@ -23,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 
 const CHROME = process.env.CHROME;
 const WEB = fileURLToPath(new URL('..', import.meta.url));
-const TRACKS = ['golden-coast', 'alpine-lake', 'dusk-canyon'];
+const TRACKS = process.env.TRACKS?.split(',') ?? ['golden-coast', 'alpine-lake', 'dusk-canyon'];
 const TYPES = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -195,6 +196,36 @@ test('three.js renderer runs every circuit in Chrome with a clean console', { sk
           return { err, mean, spread: Math.sqrt(Math.max(0, sum2 / n - mean * mean)), calls: g.stats[0] };
         })()`,
       );
+      // Ride on until someone is on the ground, and draw that: the fallen
+      // rider's own pose, scuffed paint, smoke and the rivals' sounds.
+      const fall = await evaluate(
+        cdp,
+        `(() => {
+          const { game } = window.__racing;
+          let down = 0, secs = 0;
+          for (let k = 0; k < 60 * 240 && !down; k++) {
+            // From a fresh start, flat out down the straight and then a hard
+            // swerve finds a barrier; if not, start over.
+            if (k % 720 === 0) game.start_race(${JSON.stringify(track)}, 'hard', 0, 0, 0);
+            game.sim.frame(1 / 60, 1, 0, k % 720 > 420 ? 1 : 0, false, false, false, false, false);
+            down = game.sim.falls().length;
+            secs = k / 60;
+          }
+          for (let k = 0; k < 20; k++) game.sim.frame(1 / 60, 0, 0, 0, false, false, false, false, false);
+          const falls = game.sim.falls();
+          game.gfx.render(game.sim.frame_state(), 1 / 60, falls);
+          return {
+            down, secs, finite: falls.every(Number.isFinite), heard: game.heard().length % 8,
+            err: game.gfx.renderer.getContext().getError(),
+            refused: game.set_ghost(new Float32Array([1, 2, 3])),
+          };
+        })()`,
+      );
+      assert.ok(fall.down > 0, `${track}: nobody fell in four minutes of swerving`);
+      assert.ok(fall.finite, `${track}: a fallen rider's joints went astray`);
+      assert.equal(fall.err, 0, `${track}: WebGL error ${fall.err} drawing a fall`);
+      assert.equal(fall.heard, 0, `${track}: the rivals' sound array has the wrong stride`);
+      assert.equal(fall.refused, false, `${track}: took a damaged ghost`);
       assert.equal(frame.err, 0, `${track}: WebGL error ${frame.err}`);
       assert.ok(frame.calls > 50, `${track}: only ${frame.calls} draw calls`);
       assert.ok(frame.mean > 20 && frame.mean < 235, `${track}: frame is blank (mean ${frame.mean.toFixed(1)})`);

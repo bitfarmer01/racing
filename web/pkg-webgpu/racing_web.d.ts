@@ -22,11 +22,24 @@ export class Game {
     static boot(canvas: HTMLCanvasElement, slug: string): Promise<Game>;
     cycle_camera(): number;
     /**
-     * Advances `dt` seconds of play and draws. Returns the cues raised,
-     * as (code, a, b) triples.
+     * Advances `dt` seconds of play and draws. Returns the cues raised
+     * (layout in [`pack_cues`]).
      */
     frame(dt: number, throttle: number, brake: number, steer: number, analog_steer: boolean, boost: boolean, attack: boolean, kick: boolean, block: boolean): Float32Array;
+    /**
+     * The best lap on record, to store: 0 the opening lap, 1 a flying
+     * one. Empty if there is none.
+     */
+    ghost(kind: number): Float32Array;
+    /**
+     * The ghost as an x,z pair for the minimap, or empty.
+     */
+    ghost_point(): Float32Array;
     hdr_format(): string;
+    /**
+     * Rivals within earshot (layout in `export::heard`).
+     */
+    heard(): Float32Array;
     /**
      * HUD snapshot; layout in `pack_hud`.
      */
@@ -44,6 +57,11 @@ export class Game {
      * for players who ask for reduced motion).
      */
     set_effects(ink: boolean, flashes: boolean): void;
+    /**
+     * Loads a stored best lap for this circuit to race against, after
+     * `start_race`. False if it is damaged or no longer fits.
+     */
+    set_ghost(data: Float32Array | number[]): boolean;
     set_paused(paused: boolean): void;
     /**
      * Internal render resolution as a fraction of the canvas (0.35..1).
@@ -53,6 +71,10 @@ export class Game {
      * Loads `slug` (if different) as an attract-mode demo.
      */
     show(slug: string): void;
+    /**
+     * Shows or hides the ghost and the time against it.
+     */
+    show_ghost(on: boolean): void;
     /**
      * Standings as `name|time|finished` lines, leader first.
      */
@@ -109,14 +131,19 @@ export interface InitOutput {
     readonly game_boot: (a: any, b: number, c: number) => any;
     readonly game_cycle_camera: (a: number) => number;
     readonly game_frame: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number];
+    readonly game_ghost: (a: number, b: number) => [number, number];
+    readonly game_ghost_point: (a: number) => [number, number];
     readonly game_hdr_format: (a: number) => [number, number];
+    readonly game_heard: (a: number) => [number, number];
     readonly game_hud: (a: number) => [number, number];
     readonly game_racer_name: (a: number, b: number) => [number, number];
     readonly game_resize: (a: number, b: number, c: number) => void;
     readonly game_set_effects: (a: number, b: number, c: number) => void;
+    readonly game_set_ghost: (a: number, b: number, c: number) => number;
     readonly game_set_paused: (a: number, b: number) => void;
     readonly game_set_render_scale: (a: number, b: number) => void;
     readonly game_show: (a: number, b: number, c: number) => void;
+    readonly game_show_ghost: (a: number, b: number) => void;
     readonly game_standings: (a: number) => [number, number];
     readonly game_start_race: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly game_stats: (a: number) => [number, number];
@@ -125,8 +152,8 @@ export interface InitOutput {
     readonly start: () => void;
     readonly style_css: (a: number, b: number) => [number, number];
     readonly track_list: () => [number, number];
-    readonly wasm_bindgen_fdf1da2e33ce5bc3___convert__closures_____invoke___js_sys_fdd07d1817e7878c___Function_fn_wasm_bindgen_fdf1da2e33ce5bc3___JsValue_____wasm_bindgen_fdf1da2e33ce5bc3___sys__Undefined___js_sys_fdd07d1817e7878c___Function_fn_wasm_bindgen_fdf1da2e33ce5bc3___JsValue_____wasm_bindgen_fdf1da2e33ce5bc3___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_fdf1da2e33ce5bc3___convert__closures_____invoke___wasm_bindgen_fdf1da2e33ce5bc3___JsValue__core_7d5f0a2ba6a62c33___result__Result_____wasm_bindgen_fdf1da2e33ce5bc3___JsError___true_: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_c56e9cce34d01716___convert__closures_____invoke___js_sys_c0f345517363ad9c___Function_fn_wasm_bindgen_c56e9cce34d01716___JsValue_____wasm_bindgen_c56e9cce34d01716___sys__Undefined___js_sys_c0f345517363ad9c___Function_fn_wasm_bindgen_c56e9cce34d01716___JsValue_____wasm_bindgen_c56e9cce34d01716___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_c56e9cce34d01716___convert__closures_____invoke___wasm_bindgen_c56e9cce34d01716___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c56e9cce34d01716___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;

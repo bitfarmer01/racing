@@ -43,7 +43,7 @@ pub fn style_css(slug: &str) -> String {
 }
 
 /// Number of floats in [`Game::hud`].
-pub const HUD_LEN: usize = 27;
+pub const HUD_LEN: usize = 29;
 
 /// Packs the HUD snapshot into a flat array (layout mirrored in loader.js).
 pub fn pack_hud(h: &runtime::Hud, paused: bool) -> [f32; HUD_LEN] {
@@ -77,6 +77,8 @@ pub fn pack_hud(h: &runtime::Hud, paused: bool) -> [f32; HUD_LEN] {
         h.weapon_uses as f32,
         h.knockoffs as f32,
         h.hits_landed as f32,
+        b(h.ghost_gap.is_some()),
+        h.ghost_gap.unwrap_or(0.0),
     ]
 }
 
@@ -109,12 +111,25 @@ fn weapon_code(w: Option<game::race::WeaponKind>) -> f32 {
     }
 }
 
-/// Flattens cues into (code, a, b) triples (codes mirrored in loader.js).
-pub fn pack_cues(cues: &[runtime::Cue], out: &mut Vec<f32>) {
+/// A stored-lap array for [`runtime::Session::set_ghost`], or empty.
+pub fn ghost_floats(session: &runtime::Session, kind: u32) -> Vec<f32> {
+    runtime::ghost::LapKind::ALL
+        .get(kind as usize)
+        .and_then(|&k| session.ghost(k))
+        .map_or(Vec::new(), |g| g.to_floats())
+}
+
+/// Floats per cue in [`pack_cues`].
+pub const CUE_STRIDE: usize = 5;
+
+/// Flattens cues into (code, a, b, pan, distance), codes mirrored in
+/// hud.js. Pan is -1 (left) to 1 (right); distance is in metres from the
+/// player, 0 for the player's own.
+pub fn pack_cues(cues: &[runtime::Raised], out: &mut Vec<f32>) {
     use runtime::Cue;
     out.clear();
     for c in cues {
-        let (code, a, b) = match *c {
+        let (code, a, b) = match c.cue {
             Cue::Beep(n) => (1.0, n as f32, 0.0),
             Cue::Go => (2.0, 0.0, 0.0),
             Cue::WallHit(s) => (3.0, s, 0.0),
@@ -134,8 +149,14 @@ pub fn pack_cues(cues: &[runtime::Cue], out: &mut Vec<f32>) {
             Cue::Armed(kind) => (18.0, weapon_code(Some(kind)), 0.0),
             Cue::Disarmed => (19.0, 0.0, 0.0),
             Cue::Hunted(i) => (20.0, i as f32, 0.0),
+            Cue::Threat(blow, secs) => (22.0, blow_code(blow), secs),
+            Cue::Swoosh(blow) => (23.0, blow_code(blow), 0.0),
+            Cue::RivalHit(blow, weight) => (24.0, blow_code(blow), weight),
+            Cue::RivalCrash => (25.0, 0.0, 0.0),
+            Cue::RivalContact(speed) => (26.0, speed, 0.0),
+            Cue::GhostSaved(kind, time) => (27.0, kind as u32 as f32, time),
         };
-        out.extend_from_slice(&[code, a, b]);
+        out.extend_from_slice(&[code, a, b, c.pan, c.dist]);
     }
 }
 
@@ -361,8 +382,8 @@ mod browser {
             self.renderer.set_render_scale(s);
         }
 
-        /// Advances `dt` seconds of play and draws. Returns the cues raised,
-        /// as (code, a, b) triples.
+        /// Advances `dt` seconds of play and draws. Returns the cues raised
+        /// (layout in [`pack_cues`]).
         #[allow(clippy::too_many_arguments)]
         pub fn frame(
             &mut self,
@@ -435,6 +456,35 @@ mod browser {
                 .iter()
                 .flat_map(|p| [p.x, p.y])
                 .collect()
+        }
+
+        /// Rivals within earshot (layout in `export::heard`).
+        pub fn heard(&self) -> Vec<f32> {
+            export::heard(&self.session)
+        }
+
+        /// Loads a stored best lap for this circuit to race against, after
+        /// `start_race`. False if it is damaged or no longer fits.
+        pub fn set_ghost(&mut self, data: &[f32]) -> bool {
+            self.session.set_ghost(data)
+        }
+
+        /// The best lap on record, to store: 0 the opening lap, 1 a flying
+        /// one. Empty if there is none.
+        pub fn ghost(&self, kind: u32) -> Vec<f32> {
+            ghost_floats(&self.session, kind)
+        }
+
+        /// Shows or hides the ghost and the time against it.
+        pub fn show_ghost(&mut self, on: bool) {
+            self.session.show_ghost = on;
+        }
+
+        /// The ghost as an x,z pair for the minimap, or empty.
+        pub fn ghost_point(&self) -> Vec<f32> {
+            self.session
+                .ghost_position()
+                .map_or(Vec::new(), |p| vec![p.x, p.y])
         }
 
         /// Standings as `name|time|finished` lines, leader first.
@@ -566,7 +616,7 @@ mod three_shell {
             self.session.cam_mode as u32
         }
 
-        /// Advances `dt` seconds of play. Returns cues as (code, a, b).
+        /// Advances `dt` seconds of play. Returns cues (layout in [`pack_cues`]).
         #[allow(clippy::too_many_arguments)]
         pub fn frame(
             &mut self,
@@ -639,6 +689,40 @@ mod three_shell {
                 .collect()
         }
 
+        /// Riders on the ground (layout in `export::falls`).
+        pub fn falls(&self) -> Vec<f32> {
+            export::falls(&self.session)
+        }
+
+        /// Rivals within earshot (layout in `export::heard`).
+        pub fn heard(&self) -> Vec<f32> {
+            export::heard(&self.session)
+        }
+
+        /// Loads a stored best lap for this circuit to race against, after
+        /// `start_race`. False if it is damaged or no longer fits.
+        pub fn set_ghost(&mut self, data: &[f32]) -> bool {
+            self.session.set_ghost(data)
+        }
+
+        /// The best lap on record, to store: 0 the opening lap, 1 a flying
+        /// one. Empty if there is none.
+        pub fn ghost(&self, kind: u32) -> Vec<f32> {
+            ghost_floats(&self.session, kind)
+        }
+
+        /// Shows or hides the ghost and the time against it.
+        pub fn show_ghost(&mut self, on: bool) {
+            self.session.show_ghost = on;
+        }
+
+        /// The ghost as an x,z pair for the minimap, or empty.
+        pub fn ghost_point(&self) -> Vec<f32> {
+            self.session
+                .ghost_position()
+                .map_or(Vec::new(), |p| vec![p.x, p.y])
+        }
+
         pub fn standings(&self) -> String {
             self.session
                 .standings_names()
@@ -703,8 +787,8 @@ mod tests {
         for _ in 0..(60 * 8) {
             s.update(1.0 / 60.0, &Input::default());
             pack_cues(&s.cues, &mut out);
-            assert_eq!(out.len() % 3, 0);
-            codes.extend(out.chunks(3).map(|c| c[0] as u32));
+            assert_eq!(out.len() % CUE_STRIDE, 0);
+            codes.extend(out.chunks(CUE_STRIDE).map(|c| c[0] as u32));
         }
         assert!(codes.contains(&1), "countdown beeps");
         assert!(codes.contains(&2), "green light");

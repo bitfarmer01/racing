@@ -136,6 +136,18 @@
     #toast .best { color: var(--good); }
     #toast .bad { color: var(--hot); }
     @keyframes pop { 0% { opacity: 0; transform: translateY(-8px); } 8% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; } }
+    #h-gap.ahead { color: var(--good); }
+    #h-gap.behind { color: var(--hot); }
+    .threat { position: absolute; top: 44vh; width: 92px; text-align: center; opacity: 0; color: var(--gold); pointer-events: none; }
+    #threat-l { left: calc(50% - clamp(150px, 26vw, 340px) - 92px); }
+    #threat-r { left: calc(50% + clamp(150px, 26vw, 340px)); }
+    .threat.on { opacity: 1; }
+    .threat i { display: block; font-style: normal; font-size: 46px; line-height: 0.9; text-shadow: 3px 3px 0 var(--ink); }
+    .threat b { display: block; font-weight: 900; font-style: italic; font-size: 20px; letter-spacing: 0.06em; text-shadow: 2px 2px 0 var(--ink); }
+    .threat u { display: block; height: 5px; margin-top: 5px; border-radius: 3px; background: currentColor; transform-origin: center; box-shadow: 0 0 0 2px var(--ink); }
+    .threat.on u { animation: threat var(--secs, 0.3s) linear forwards; }
+    .threat.kick { color: var(--hot); }
+    @keyframes threat { from { transform: scaleX(1); } to { transform: scaleX(0); } }
     #hint { position: absolute; left: 22px; bottom: 22px; padding: 10px 14px; font-size: 12px; color: var(--dim); line-height: 1.9; transition: opacity 1s; }
     #flash { position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgba(255, 60, 30, 0) 50%, rgba(255, 40, 20, 0.45)); opacity: 0; transition: opacity 0.35s; }
 
@@ -150,6 +162,22 @@
     td:last-child { text-align: right; }
     tr.me td { color: var(--gold); font-weight: 800; }
     .card .actions { justify-content: center; }
+
+    /* Short windows: keep the Race button on screen. */
+    @media (max-height: 940px) {
+      #menu { padding: 4vh 5vw; }
+      .brand { font-size: clamp(40px, 9vh, 80px); }
+      .tag { margin-top: 8px; }
+      .tracks { margin-top: 2vh; gap: 8px; }
+      .track { padding: 10px 14px; }
+      .actions { margin-top: 14px; }
+    }
+    @media (max-height: 820px) {
+      .track:not(.sel) .b, .level small { display: none; }
+    }
+    @media (max-height: 640px) {
+      .track .b, .garage, #menu > .keys { display: none; }
+    }
 
     @media (max-width: 720px) {
       #map { width: 130px; height: 130px; }
@@ -182,13 +210,14 @@
       </div>
       <div class="actions">
         <button class="btn primary" id="start">Race</button>
+        <button class="btn" id="ghost" title="Race a see-through replay of your own best lap">Ghost lap: on</button>
         <span class="keys"><kbd>Enter</kbd> to start</span>
       </div>
     </div>
     <div class="keys">
       <kbd>W</kbd><kbd>↑</kbd> throttle &nbsp; <kbd>S</kbd><kbd>↓</kbd> brake &nbsp; <kbd>A</kbd><kbd>D</kbd> steer &nbsp;
       <kbd>Shift</kbd> boost &nbsp; <kbd>X</kbd> punch &nbsp; <kbd>Z</kbd> kick &nbsp; <kbd>Q</kbd> guard (hold) &nbsp; <kbd>C</kbd> camera &nbsp; <kbd>Esc</kbd> pause &nbsp; · &nbsp; gamepad supported<br>
-      Hold the throttle part-way on the grid for a perfect start. Raise your guard just as a hit lands to parry it.<br>
+      Hold the throttle part-way on the grid for a perfect start. Raise your guard just as a hit lands to parry it: a rival cocks its fist, weapon or knee first.<br>
       Knock a rider off to take their club or chain. Ride in a rival's wake for a tow. Tap an upgrade to fit it.
     </div>
   </div>
@@ -205,6 +234,7 @@
       <div id="lapline" class="num">LAP <span id="h-lap">1 / 3</span></div>
       <div class="row num">TIME <b id="h-time">0:00.000</b></div>
       <div class="row num">BEST <b id="h-best">–</b></div>
+      <div class="row num hidden" id="h-gaprow">GHOST <b id="h-gap">+0.00</b></div>
       <div class="bal"><i id="h-bal"></i></div>
       <div class="fight"><span id="h-strike">STRIKE</span><span id="h-guard">GUARD</span><span id="h-weapon" class="hidden"></span></div>
     </div>
@@ -219,6 +249,8 @@
       <div class="boostlbl"><span id="h-boostlbl">BOOST</span><span id="draft">SLIPSTREAM</span></div>
     </div>
     <div id="center"><div id="count" class="num"></div><div id="banner" class="hidden"></div></div>
+    <div id="threat-l" class="threat" aria-hidden="true"><i>◀</i><b></b><u></u></div>
+    <div id="threat-r" class="threat" aria-hidden="true"><i>▶</i><b></b><u></u></div>
     <div id="toast"></div>
     <div id="hint" class="panel">
       <kbd>W</kbd> throttle <kbd>S</kbd> brake <kbd>A</kbd><kbd>D</kbd> steer <kbd>Shift</kbd> boost <kbd>X</kbd> punch <kbd>Z</kbd> kick <kbd>Q</kbd> guard <kbd>C</kbd> camera <kbd>Esc</kbd> pause<br>

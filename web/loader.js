@@ -10,6 +10,7 @@ import {
 import {
   UPGRADES, MAX_LEVEL, loadSeason, saveSeason, bankRace, payout, fit, money,
 } from './season.js';
+import { KINDS, bestTime, formatGap, ghostKey, loadGhost, saveGhost } from './ghosts.js';
 import { applyStyle, canvasPalette, direct, prefersReducedMotion } from './design.js';
 
 const $ = (id) => document.getElementById(id);
@@ -24,7 +25,8 @@ function replaceCanvas() {
 }
 const ui = {
   boot: $('boot'), bootStatus: $('boot-status'), menu: $('menu'), tracks: $('tracks'), start: $('start'),
-  hud: $('hud'), pos: $('h-pos'), suf: $('h-suf'), of: $('h-of'), lap: $('h-lap'), time: $('h-time'), best: $('h-best'),
+  hud: $('hud'), pos: $('h-pos'), suf: $('h-suf'), of: $('h-of'), lap: $('h-lap'), time: $('h-time'), best: $('h-best'), gap: $('h-gap'), gapRow: $('h-gaprow'),
+  threat: { left: $('threat-l'), right: $('threat-r') }, ghost: $('ghost'),
   bal: $('h-bal'), guard: $('h-guard'), strike: $('h-strike'), weapon: $('h-weapon'), ups: $('ups'), rPay: $('r-pay'), levels: $('levels'), speed: $('h-speed'), gear: $('h-gear'), boost: $('h-boost'), boostLbl: $('h-boostlbl'), draft: $('draft'),
   count: $('count'), banner: $('banner'), toast: $('toast'), hint: $('hint'), flash: $('flash'),
   tach: $('tach'), minimap: $('minimap'),
@@ -189,6 +191,8 @@ let mapper = null;
 let mapBg = null;
 let finishedAt = null;
 let lastHud = null;
+let ghostOn = localStorage.getItem('ghost') !== 'off';
+let gapAt = 0;
 const audio = new RaceAudio();
 const governor = new ResolutionGovernor();
 
@@ -210,7 +214,8 @@ function renderTrackList() {
     b.className = 'track' + (i === selected ? ' sel' : '');
     b.innerHTML = `<div class="t"><span></span><small></small></div><div class="b"></div>`;
     b.querySelector('.t span').textContent = t.name;
-    b.querySelector('.t small').textContent = `${t.laps} laps`;
+    const best = bestTime(localStorage, t.slug);
+    b.querySelector('.t small').textContent = `${t.laps} laps${best ? ` · best ${formatTime(best)}` : ''}`;
     b.querySelector('.b').textContent = t.blurb;
     b.addEventListener('click', () => selectTrack(i));
     b.addEventListener('dblclick', startRace);
@@ -235,6 +240,21 @@ function renderLevels() {
     });
     ui.levels.appendChild(b);
   }
+}
+
+function renderGhost() {
+  ui.ghost.textContent = `Ghost lap: ${ghostOn ? 'on' : 'off'}`;
+  ui.ghost.setAttribute('aria-pressed', String(ghostOn));
+}
+
+// Hands the stored best laps for this circuit to the race about to start.
+function raceGhosts(slug) {
+  KINDS.forEach((_, kind) => {
+    const g = loadGhost(localStorage, slug, kind);
+    // Damaged, or ridden on an older shape of this circuit: no use any more.
+    if (g && !game.set_ghost(g.lap)) localStorage.removeItem(ghostKey(slug, kind));
+  });
+  game.show_ghost(ghostOn);
 }
 
 function storeSeason() {
@@ -296,6 +316,7 @@ function enterMenu() {
   game.set_paused(false);
   game.show(tracks[selected].slug);
   loadMap();
+  renderTrackList();
   renderGarage();
 }
 
@@ -312,6 +333,7 @@ function startRace() {
   ui.toast.innerHTML = '';
   banked = false;
   game.start_race(tracks[selected].slug, difficulty, season.engine, season.handling, season.armour);
+  raceGhosts(tracks[selected].slug);
   loadMap();
   canvasEl.focus();
 }
@@ -376,7 +398,7 @@ function drawTach(rpm, boosting) {
   }
 }
 
-function drawMinimap(points) {
+function drawMinimap(points, ghost = []) {
   const c = ui.minimap;
   const g = c.getContext('2d');
   if (!mapBg) {
@@ -407,6 +429,14 @@ function drawMinimap(points) {
   }
   g.clearRect(0, 0, c.width, c.height);
   g.drawImage(mapBg, 0, 0);
+  if (ghost.length) {
+    const [x, y] = mapper(ghost[0], ghost[1]);
+    g.beginPath();
+    g.arc(x, y, 9, 0, Math.PI * 2);
+    g.lineWidth = 5;
+    g.strokeStyle = pal.boost;
+    g.stroke();
+  }
   for (let i = points.length - 2; i >= 0; i -= 2) {
     const [x, y] = mapper(points[i], points[i + 1]);
     const me = i === 0;
@@ -429,6 +459,13 @@ function updateHud(h) {
   setText(ui.lap, `${lap} / ${laps}`);
   setText(ui.time, formatTime(h[HUD.LAP_TIME]));
   setText(ui.best, formatTime(h[HUD.BEST_LAP]));
+  show(ui.gapRow, h[HUD.HAS_GHOST] > 0);
+  // A few times a second: any faster and it can't be read.
+  if (h[HUD.HAS_GHOST] > 0 && performance.now() - gapAt > 200) {
+    gapAt = performance.now();
+    setText(ui.gap, formatGap(h[HUD.GHOST_GAP]));
+    ui.gap.className = h[HUD.GHOST_GAP] < 0 ? 'ahead' : 'behind';
+  }
   setText(ui.speed, String(Math.round(h[HUD.SPEED])));
   setText(ui.gear, String(h[HUD.GEAR]));
   ui.boost.style.width = `${Math.round(h[HUD.BOOST] * 100)}%`;
@@ -531,7 +568,23 @@ function audioFrame(h, extra = {}) {
     rpm: h ? h[HUD.RPM] : 0,
     throttle: inp.brake > 0.1 ? 'brake' : inp.throttle > 0.1 ? 'accelerate' : 'coast',
     zone: h ? `lap${h[HUD.LAP]}` : null,
+    rivals: extra.rivals ?? null,
   };
+}
+
+// Warns of a rival's wind-up on the side it is coming from, for as long as
+// there is to answer it. A kick is marked apart: it goes through a guard.
+const THREAT_WORDS = { fist: 'PUNCH', kick: 'KICK', club: 'CLUB', chain: 'CHAIN' };
+function warn(blow, secs, pan) {
+  const el = pan < 0 ? ui.threat.left : ui.threat.right;
+  el.querySelector('b').textContent = THREAT_WORDS[blow] || '';
+  el.classList.toggle('kick', blow === 'kick');
+  el.style.setProperty('--secs', `${secs.toFixed(2)}s`);
+  el.classList.remove('on');
+  void el.offsetWidth; // restart the countdown bar
+  el.classList.add('on');
+  clearTimeout(el._off);
+  el._off = setTimeout(() => el.classList.remove('on'), secs * 1000 + 120);
 }
 
 // What each cue does on the page lives in design.js (DIRECTION).
@@ -540,8 +593,15 @@ function handleCues(cues, h) {
     if (c.code === CUE.HUNTED) c.name = game.racer_name(c.a);
     const d = direct(c, h);
     if (d.flash && !reducedMotion) flash(d.flash);
-    if (d.sound && audio.ctx) audio.blip(...d.sound);
-    if (d.impact && audio.ctx) audio.impact(...d.impact);
+    if (audio.ctx) {
+      if (d.sound) audio.blip(...d.sound, c);
+      if (d.impact) audio.impact(...d.impact, c);
+      if (d.swoosh) audio.swoosh(d.swoosh, c);
+      if (d.crash) audio.crash(c);
+      if (d.threat) audio.threat(d.threat[0], c);
+    }
+    if (d.threat) warn(...d.threat, c.pan);
+    if (d.ghost !== undefined) saveGhost(localStorage, tracks[selected].slug, d.ghost, c.b, game.ghost(d.ghost));
     if (d.toast) toast(...d.toast);
     if (d.later) {
       const [ms, text, kind] = d.later;
@@ -584,10 +644,10 @@ function frame(now) {
     if (mode === 'race') {
       handleCues(cues, h);
       updateHud(h);
-      drawMinimap(game.bike_points());
+      drawMinimap(game.bike_points(), game.ghost_point());
       if (finishedAt && now - finishedAt > 3200) showResults();
     }
-    audio.update(audioFrame(h, { paused: mode === 'paused', input }));
+    audio.update(audioFrame(h, { paused: mode === 'paused', input, rivals: game.heard() }));
   }
   requestAnimationFrame(frame);
 }
@@ -659,6 +719,11 @@ document.addEventListener('visibilitychange', () => {
 });
 
 ui.start.addEventListener('click', startRace);
+ui.ghost.addEventListener('click', () => {
+  ghostOn = !ghostOn;
+  localStorage.setItem('ghost', ghostOn ? 'on' : 'off');
+  renderGhost();
+});
 ui.resume.addEventListener('click', () => setPaused(false));
 ui.restart.addEventListener('click', startRace);
 ui.quit.addEventListener('click', enterMenu);
@@ -694,6 +759,7 @@ window.addEventListener('pointerdown', () => audio.unlock(), { once: false });
     renderTrackList();
     renderLevels();
     renderGarage();
+    renderGhost();
     if (localStorage.getItem('muted')) {
       audio.setMuted(true);
       ui.mute.textContent = '🔇';

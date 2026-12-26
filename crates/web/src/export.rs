@@ -16,9 +16,14 @@ use runtime::Session;
 /// Floats in the frame header of [`pack_frame`].
 pub const FRAME_HEADER: usize = 20;
 /// Floats per bike in [`pack_frame`].
-pub const BIKE_STRIDE: usize = 44;
+pub const BIKE_STRIDE: usize = 47;
 /// Floats per particle in [`pack_frame`].
 pub const PARTICLE_STRIDE: usize = 13;
+/// Floats per fallen rider in [`falls`]: the bike's index, then x, y, z of
+/// each joint in `runtime::ragdoll` order.
+pub const FALL_STRIDE: usize = 1 + runtime::ragdoll::JOINTS * 3;
+/// Floats per rival in [`heard`].
+pub const HEARD_STRIDE: usize = 8;
 /// Floats per vertex in [`World::vertices`]: position, normal, uv.
 pub const VERTEX_STRIDE: usize = 8;
 /// Floats per prop in [`props`].
@@ -225,14 +230,16 @@ pub fn pack_frame(session: &Session, out: &mut Vec<f32>) {
     out.push(particles.len() as f32);
     debug_assert_eq!(out.len(), FRAME_HEADER);
     for (i, b) in bikes.iter().enumerate() {
-        pack_bike(b, &session.race.bikes[i], out);
+        // The ghost, if any, rides after the racers.
+        let racer = session.race.bikes.get(i);
+        pack_bike(b, racer, out);
     }
     for p in &particles {
         pack_particle(p, out);
     }
 }
 
-fn pack_bike(d: &BikeDraw, b: &game::bike::Bike, out: &mut Vec<f32>) {
+fn pack_bike(d: &BikeDraw, b: Option<&game::bike::Bike>, out: &mut Vec<f32>) {
     let start = out.len();
     out.extend_from_slice(&d.model.to_cols_array());
     out.extend_from_slice(&d.paint);
@@ -258,10 +265,52 @@ fn pack_bike(d: &BikeDraw, b: &game::bike::Bike, out: &mut Vec<f32>) {
         d.weapon_hand,
         d.ground_y,
         d.contact,
-        b.speed(),
-        if b.boosting { 1.0 } else { 0.0 },
+        b.map_or(0.0, |b| b.speed()),
+        if b.is_some_and(|b| b.boosting) {
+            1.0
+        } else {
+            0.0
+        },
+        d.wind_punch,
+        d.wind_kick,
+        d.wear,
     ]);
     debug_assert_eq!(out.len() - start, BIKE_STRIDE);
+}
+
+/// Riders on the ground, `FALL_STRIDE` floats each.
+pub fn falls(session: &Session) -> Vec<f32> {
+    let mut out = Vec::new();
+    for (i, joints) in session.falls() {
+        out.push(i as f32);
+        for j in joints {
+            out.extend_from_slice(&j.to_array());
+        }
+    }
+    out
+}
+
+/// Rivals within earshot, `HEARD_STRIDE` floats each: bike index, metres to
+/// the player's right, metres ahead, closing speed, rpm, throttle,
+/// boosting, riding.
+pub fn heard(session: &Session) -> Vec<f32> {
+    let flag = |v: bool| if v { 1.0 } else { 0.0 };
+    session
+        .heard()
+        .iter()
+        .flat_map(|h| {
+            [
+                h.bike as f32,
+                h.right,
+                h.ahead,
+                h.closing,
+                h.rpm,
+                h.throttle,
+                flag(h.boosting),
+                flag(h.riding),
+            ]
+        })
+        .collect()
 }
 
 fn pack_particle(p: &Particle, out: &mut Vec<f32>) {
@@ -327,6 +376,7 @@ mod tests {
             ("FRAME_HEADER", FRAME_HEADER),
             ("BIKE_STRIDE", BIKE_STRIDE),
             ("PARTICLE_STRIDE", PARTICLE_STRIDE),
+            ("FALL_STRIDE", FALL_STRIDE),
             ("VERTEX_STRIDE", VERTEX_STRIDE),
             ("PROP_STRIDE", PROP_STRIDE),
             ("SAMPLE_STRIDE", SAMPLE_STRIDE),

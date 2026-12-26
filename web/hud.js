@@ -6,10 +6,11 @@ export const HUD = Object.freeze({
   RACE_TIME: 7, SPEED: 8, GEAR: 9, RPM: 10, BOOST: 11, BOOSTING: 12, COUNTDOWN: 13,
   WRONG_WAY: 14, CRASHED: 15, FINISHED: 16, BALANCE: 17, PROGRESS: 18, DRAFTING: 19, PAUSED: 20,
   GUARD: 21, STRIKE_READY: 22, WEAPON: 23, WEAPON_USES: 24, KNOCKOFFS: 25, HITS: 26,
+  HAS_GHOST: 27, GHOST_GAP: 28,
 });
 
 // Number of floats in Game.hud() (HUD_LEN in crates/web/src/lib.rs).
-export const HUD_LEN = 27;
+export const HUD_LEN = 29;
 
 // HUD.WEAPON codes -> names.
 export const WEAPONS = Object.freeze(['', 'Club', 'Chain']);
@@ -19,6 +20,7 @@ export const CUE = Object.freeze({
   BEEP: 1, GO: 2, WALL: 3, CONTACT: 4, HIT_LANDED: 5, GOT_HIT: 6, CRASH: 7, LAP: 8, FINISHED: 9, OVERTAKE: 10,
   GUARDED: 11, PARRIED: 12, WAS_PARRIED: 13, KNOCKOFF: 14, LAUNCH: 15,
   ARMED: 18, DISARMED: 19, HUNTED: 20, GUARD_BROKEN: 21,
+  THREAT: 22, SWOOSH: 23, RIVAL_HIT: 24, RIVAL_CRASH: 25, RIVAL_CONTACT: 26, GHOST_SAVED: 27,
 });
 
 // What a blow was struck with (cue `a` for HIT_LANDED and GOT_HIT).
@@ -55,10 +57,16 @@ export function ordinal(n) {
   return ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th';
 }
 
-// Splits Game.cues triples into objects.
+// Floats per cue (CUE_STRIDE in crates/web/src/lib.rs).
+export const CUE_STRIDE = 5;
+
+// Splits Game.frame()'s cues into objects. `pan` is -1 (left) to 1 (right)
+// and `dist` metres from the player, for placing the sound.
 export function decodeCues(arr) {
   const out = [];
-  for (let i = 0; i + 2 < arr.length; i += 3) out.push({ code: arr[i], a: arr[i + 1], b: arr[i + 2] });
+  for (let i = 0; i + CUE_STRIDE <= arr.length; i += CUE_STRIDE) {
+    out.push({ code: arr[i], a: arr[i + 1], b: arr[i + 2], pan: arr[i + 3], dist: arr[i + 4] });
+  }
   return out;
 }
 

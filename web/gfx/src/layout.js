@@ -2,8 +2,9 @@
 // Pinned against crates/web/src/export.rs by a Rust test.
 
 export const FRAME_HEADER = 20;
-export const BIKE_STRIDE = 44;
+export const BIKE_STRIDE = 47;
 export const PARTICLE_STRIDE = 13;
+export const FALL_STRIDE = 46;
 export const VERTEX_STRIDE = 8;
 export const PROP_STRIDE = 8;
 export const SAMPLE_STRIDE = 10;
@@ -19,7 +20,7 @@ export const B = {
   MODEL: 0, PAINT: 16, LEATHERS: 19, GHOST: 22, BRAKE: 23, FRONT_SPIN: 24, REAR_SPIN: 25,
   STEER: 26, PUNCH: 27, RIDER_OFFSET: 28, RIDER_SPIN: 31, HANG: 32, TUCK: 33, SUSP_FRONT: 34,
   SUSP_REAR: 35, KICK: 36, BLOCK: 37, WEAPON: 38, WEAPON_HAND: 39, GROUND_Y: 40, CONTACT: 41,
-  SPEED: 42, BOOSTING: 43,
+  SPEED: 42, BOOSTING: 43, WIND_PUNCH: 44, WIND_KICK: 45, WEAR: 46,
 };
 
 // Theme slots (export::theme).
