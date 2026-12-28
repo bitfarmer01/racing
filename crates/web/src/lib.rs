@@ -611,6 +611,7 @@ mod three_shell {
                 indices: w.indices,
                 ranges: w.ranges.to_vec(),
                 props: export::props(t),
+                tufts: export::verge(t),
                 samples: export::track_samples(t),
                 theme: export::theme(t),
             }
@@ -661,6 +662,7 @@ mod three_shell {
         pub indices: Vec<u32>,
         pub ranges: Vec<u32>,
         pub props: Vec<f32>,
+        pub tufts: Vec<f32>,
         pub samples: Vec<f32>,
         pub theme: Vec<f32>,
     }

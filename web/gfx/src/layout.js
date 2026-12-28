@@ -6,6 +6,7 @@ export const BIKE_STRIDE = 44;
 export const PARTICLE_STRIDE = 13;
 export const VERTEX_STRIDE = 8;
 export const PROP_STRIDE = 8;
+export const TUFT_STRIDE = 5;
 export const SAMPLE_STRIDE = 10;
 
 // Frame header slots.
@@ -33,6 +34,9 @@ export const T = {
 // Prop variants (export::prop_code).
 export const PROP = {
   PINE: 0, BROADLEAF: 1, PALM: 2, CACTUS: 3, ROCK: 4, LAMP: 5, GRANDSTAND: 6, GANTRY: 7, MARSHAL: 8,
+  CYPRESS: 9, STONE_PINE: 10, BUSH: 11, AGAVE: 12, BOARD: 13, CHEVRON: 14, DISTANCE: 15, BILLBOARD: 16,
+  HOUSE: 17, SHOP: 18, POLE: 19, ARCH: 20, CROWD: 21, TYRES: 22, MARKER: 23, FENCE: 24, RAIL: 25,
+  LANDMARK: 26, BOAT: 27,
 };
 
 // World material kinds (render::mesh::kind).

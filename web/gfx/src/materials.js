@@ -3,6 +3,17 @@
 import * as THREE from 'three';
 import { withAtmosphere } from './atmosphere.js';
 
+// Cut-out leaves and wires use alpha-to-coverage for smooth edges, which
+// needs a multisampled target; the light path has none and cuts hard.
+let msaa = true;
+export function setMsaa(on) {
+  msaa = on;
+}
+export function cutout(material) {
+  material.alphaToCoverage = msaa;
+  return material;
+}
+
 // Chain an onBeforeCompile patch after any existing one.
 export function patch(material, fn, key) {
   const prev = material.onBeforeCompile;

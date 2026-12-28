@@ -11,11 +11,16 @@ import { ATMO, SkyDome, installFogChunks, makeEnvironment, setTheme as setAtmosp
 import { Baker, CARDS, GROUND_LAYERS, LAYERS, SINGLES } from './bake.js';
 import { Bikes } from './bike.js';
 import { F, T, VERTEX_STRIDE } from './layout.js';
+import { loadMachine } from './machine.js';
+import { loadRider } from './rider.js';
 import { Sun, installShadowFade } from './lights.js';
+import { setMsaa } from './materials.js';
 import { Particles } from './particles.js';
 import { Post } from './post.js';
-import { PROP_UNIFORMS, buildProps } from './props.js';
+import { PROP_UNIFORMS, PropLibrary, buildProps } from './props.js';
 import { Water } from './water.js';
+import { installNightLights } from './night.js';
+import { CONDITIONS, Weather, conditionTheme } from './weather.js';
 import {
   WORLD_UNIFORMS,
   barrierMaterial,
@@ -56,7 +61,9 @@ class Gfx {
     renderer.setPixelRatio(1);
     this.renderer = renderer;
     this.quality = pickQuality();
+    setMsaa(this.quality >= 2);
     installFogChunks();
+    installNightLights();
     installShadowFade();
 
     const scene = new THREE.Scene();
@@ -86,8 +93,10 @@ class Gfx {
       plain: plainMaterial(),
     };
 
+    this.library = new PropLibrary(renderer, tex, this.quality);
     this.bikes = new Bikes(scene, tex);
     this.particles = new Particles(scene);
+    this.weather = new Weather(scene, this.quality);
     this.post = new Post(renderer, scene, this.camera, this.quality);
 
     this.world = null;
@@ -111,31 +120,34 @@ class Gfx {
       indices: w.indices,
       ranges: w.ranges,
       props: w.props,
+      tufts: w.tufts,
       theme: w.theme,
     };
     w.free();
-    for (const o of [this.world, this.props]) {
-      if (!o) continue;
-      this.scene.remove(o);
-      o.traverse((m) => m.geometry && m.geometry.dispose());
+    if (this.world) {
+      this.scene.remove(this.world);
+      this.world.traverse((m) => m.geometry && m.geometry.dispose());
+    }
+    if (this.props) {
+      this.scene.remove(this.props.group);
+      this.props.dispose();
     }
     if (this.water) {
       this.scene.remove(this.water);
       this.water.dispose();
       this.water = null;
     }
-    const theme = data.theme;
+    // The hour and the weather are laid over the circuit's own look.
+    this.baseTheme = data.theme;
+    const theme = conditionTheme(data.theme, this.weather.now);
     this.theme = theme;
-    setAtmosphere(theme);
-    ATMO.uSkyBoost && (ATMO.uSkyBoost.value = 1);
-    setWorldTheme(theme);
-    this.sun.setTheme(theme);
-    PROP_UNIFORMS.uLampGlow.value = WORLD_UNIFORMS.uLamp.value;
+    this.weather.setProps(data.props);
+    this.setLight();
 
     this.world = buildWorld(data, this.materials);
     this.scene.add(this.world);
-    this.props = buildProps(data, this.tex, theme);
-    this.scene.add(this.props);
+    this.props = buildProps(data, this.library, theme);
+    this.scene.add(this.props.group);
 
     // Water: the flat sheet the circuit exports at the theme's level.
     const r = data.ranges;
@@ -158,14 +170,45 @@ class Gfx {
       this.scene.add(this.water);
     }
 
+    this.setAmbient();
+    this.cut = true;
+  }
+
+  // Everything the theme drives that needs no new geometry.
+  setLight() {
+    const theme = this.theme;
+    setAtmosphere(theme);
+    setWorldTheme(theme);
+    this.weather.apply();
+    this.sun.setTheme(theme);
+    PROP_UNIFORMS.uLampGlow.value = WORLD_UNIFORMS.uLamp.value;
+  }
+
+  setAmbient() {
+    const theme = this.theme;
     // Image-based light from this circuit's sky.
     if (this.env) this.env.dispose();
     this.env = makeEnvironment(this.renderer);
     this.scene.environment = this.env;
-    this.scene.environmentIntensity = 0.6;
+    // The canyon road lies in shade at dusk: lean on the bright sky there.
+    const { rain, night } = this.weather.now;
+    this.scene.environmentIntensity = night ? 0.95 : rain ? 0.95 : [0.68, 0.62, 1.15][theme[T.LANDFORM]];
 
     this.post.setTheme([theme[T.GRADE], theme[T.GRADE + 1], theme[T.GRADE + 2]], theme[T.LANDFORM], theme[T.EXPOSURE]);
-    this.cut = true;
+    this.post.setWet(this.weather.now.rain > 0, this.weather.now.night > 0);
+  }
+
+  // 'clear', 'rain', 'night' or 'night-rain'.
+  setConditions(name) {
+    const w = this.weather;
+    if (!CONDITIONS[name] || name === w.name) return;
+    w.name = name;
+    w.now = CONDITIONS[name];
+    if (!this.baseTheme) return;
+    this.theme = conditionTheme(this.baseTheme, w.now);
+    this.setLight();
+    if (this.water) this.water.setColor(this.theme, T.WATER_COLOR);
+    this.setAmbient();
   }
 
   // ------------------------------------------------------------- size --
@@ -209,11 +252,13 @@ class Gfx {
     ATMO.uTime.value = time;
     PROP_UNIFORMS.uStartLights.value = f[F.START_LIGHTS];
     this.bikes.update(f);
-    this.particles.update(f);
+    this.weather.update(f, cam, dt, this.height * this.scale);
+    this.particles.update(f, this.weather.spray);
     this.sun.update(cam);
+    this.props.update(cam);
 
     if (this.water) {
-      if (this.quality >= 2) this.water.updateReflection(this.scene, cam, [this.sky, this.particles.smoke.mesh, this.particles.glow.mesh]);
+      if (this.quality >= 2) this.water.updateReflection(this.scene, cam, [this.sky, this.particles.smoke.mesh, this.particles.glow.mesh, this.weather.rain]);
       else this.water.material.uniforms.uHasRefl.value = 0;
     }
 
@@ -257,6 +302,8 @@ export function backend_name() {
 export class Game {
   static async boot(canvas, slug) {
     if (!wasm) await init();
+    const assets = new URL('./assets/', import.meta.url);
+    await Promise.all([loadMachine(assets), loadRider(assets)]);
     const g = new Game();
     g.gfx = new Gfx(canvas);
     g.sim = new wasm.Sim(slug || '');
@@ -301,6 +348,11 @@ export class Game {
   start_race(slug, difficulty, engine, handling, armour) {
     this.sim.start_race(slug, difficulty, engine, handling, armour);
     this.syncWorld();
+  }
+
+  // How it looks, not how it rides: 'clear', 'rain', 'night', 'night-rain'.
+  set_conditions(name) {
+    this.gfx.setConditions(name);
   }
 
   set_paused(p) {

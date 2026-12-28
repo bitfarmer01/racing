@@ -61,9 +61,10 @@ pub struct WorldGeometry {
     pub bike: Chunk,
 }
 
-const TERRAIN_STEP: f32 = 5.0;
-const TERRAIN_MARGIN: f32 = 420.0;
-const TERRAIN_EXTENT: f32 = 4200.0;
+pub const TERRAIN_STEP: f32 = 5.0;
+/// The terrain mesh is fine-grained this far beyond the circuit's bounds.
+pub const TERRAIN_MARGIN: f32 = 420.0;
+pub const TERRAIN_EXTENT: f32 = 4200.0;
 const TILE: usize = 40;
 const ROAD_CHUNK: usize = 48;
 const PROP_CELL: f32 = 120.0;
@@ -170,10 +171,10 @@ fn build_terrain(mesh: &mut MeshBuilder, track: &Track) -> Vec<Chunk> {
                             trap,
                         )
                     }
-                    None => (theme.natural_height(x, z), 0.0, 0.0),
+                    None => (track.ground_height(x, z), 0.0, 0.0),
                 }
             } else {
-                (theme.natural_height(x, z), 0.0, 0.0)
+                (theme.natural_height(x, z) + theme.relief(x, z), 0.0, 0.0)
             };
             grid.vertex(Vec3::new(x, h, z), Vec3::Y, Vec2::new(x, z), &mat);
             // Raw channels (not colour): road proximity and gravel trap.

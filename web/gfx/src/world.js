@@ -33,6 +33,9 @@ export const WORLD_UNIFORMS = {
   uLampEnd: { value: 1000 },
   uHalfWidth: { value: 6 },
   uWet: { value: 0 },
+  uNight: { value: 0 },
+  uRain: { value: 0 },
+  uLandform: { value: 0 },
   uTrackLength: { value: 1000 },
   uGridStart: { value: 0 },
   uContacts: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
@@ -46,7 +49,7 @@ ${ANTITILE}
 uniform sampler2DArray tGroundC;
 uniform sampler2DArray tGroundN;
 uniform vec3 uGrassTint, uDryTint, uRockTint, uSandTint;
-uniform float uSnowLine, uWater, uLamp, uLampSpacing, uLampLateral, uLampEnd, uHalfWidth, uWet, uTrackLength, uGridStart;
+uniform float uLandform, uSnowLine, uWater, uLamp, uLampSpacing, uLampLateral, uLampEnd, uHalfWidth, uWet, uNight, uRain, uTrackLength, uGridStart;
 uniform vec4 uContacts[8];
 uniform float uContactW[8];
 
@@ -92,7 +95,7 @@ void addSurf(inout Surf acc, Surf s, float w) {
 
 // Warm pools under the street lamps, in road coordinates (s along, u across).
 vec3 lampLight(float s, float u, float wide) {
-  if (uLamp <= 0.0) return vec3(0.0);
+  if (uLamp + uNight <= 0.0) return vec3(0.0);
   float acc = 0.0;
   float k0 = floor(s / uLampSpacing);
   for (int i = 0; i < 2; i++) {
@@ -104,7 +107,11 @@ vec3 lampLight(float s, float u, float wide) {
     float r2 = dot(d, d) + 8.2 * 8.2;
     acc += on * 8.2 / (r2 * sqrt(r2)) * 320.0;
   }
-  return vec3(1.0, 0.68, 0.38) * acc * uLamp;
+  // By night the pools stand apart with dark road between them.
+  acc = mix(acc, acc * acc * 0.2 + acc * 0.22, uNight) * uLamp;
+  // The start straight has the grandstands' floodlights instead.
+  float home = 1.0 - smoothstep(45.0, 85.0, min(s, uTrackLength - 50.0 - s));
+  return vec3(1.0, 0.68, 0.38) * acc + vec3(1.0, 0.86, 0.68) * uNight * 1.15 * clamp(home, 0.0, 1.0);
 }
 
 // Soft darkening where each bike meets the ground (beyond the shadow map's
@@ -194,9 +201,15 @@ float dryW = smoothstep(0.38, 0.72, nz + (wp.y - uWater) * 0.0015);
 float rockW = smoothstep(0.22, 0.42, slope + (nz - 0.5) * 0.25);
 float beach = 1.0 - smoothstep(1.2, 4.5, wp.y - uWater + (nz - 0.5) * 3.0);
 beach *= (1.0 - rockW) * (1.0 - near);
-float snow = uSnowLine > 0.0
-  ? smoothstep(uSnowLine - 20.0, uSnowLine + 10.0, wp.y + (nz - 0.5) * 40.0) * (1.0 - smoothstep(0.22, 0.42, slope + (nz - 0.5) * 0.2))
-  : 0.0;
+float snow = 0.0;
+if (uSnowLine > 0.0) {
+  // Snow lies on ledges and in gullies well below where it covers all, and
+  // the wind keeps the steepest faces bare whatever their height.
+  float ledge = texture(tGroundN, vec3(mat2(0.8, 0.6, -0.6, 0.8) * (abs(gn.x) > abs(gn.z) ? wp.zy : wp.xy) / vec2(61.0, 47.0), ${L.ROCK}.0)).w;
+  float reach = wp.y + (nz - 0.5) * 60.0 + (ledge - 0.5) * 90.0;
+  float hold = 0.36 + 0.24 * smoothstep(uSnowLine, uSnowLine + 260.0, wp.y) + (ledge - 0.5) * 0.42;
+  snow = smoothstep(uSnowLine - 12.0, uSnowLine + 34.0, reach) * (1.0 - smoothstep(hold - 0.07, hold + 0.07, slope));
+}
 
 // Texture scales: near detail and a coarse layer far away.
 vec2 uvG = wp.xz / 2.6;
@@ -223,6 +236,41 @@ vec3 tnx = vec3(0.0, rx.n.y, rx.n.x) * sign(gn.x);
 vec3 tny = vec3(ry.n.x, 0.0, ry.n.y) * sign(gn.y);
 vec3 tnz = vec3(rz.n.x, rz.n.y, 0.0) * sign(gn.z);
 vec3 rockN = normalize(gn + tnx * bw.x * 1.2 + tny * bw.y * 1.2 + tnz * bw.z * 1.2);
+// The same rock again at cliff scale (buttresses, ledges, gullies): what
+// a mountainside shows from a kilometre away, when the fine grain is gone.
+float bigW = smoothstep(60.0, 320.0, camDist);
+float bigH = 0.5;
+if (bigW > 0.0) {
+  // Turned and bent, or the rock's own beds would rule the mountain with
+  // level lines at every repeat.
+  vec2 bend = vec2(vnoise(vec2(wp.x + wp.z, wp.y) * 0.013), vnoise(vec2(wp.y, wp.x - wp.z) * 0.011 + 5.0)) * 1.5;
+  const mat2 T1 = mat2(0.86, 0.51, -0.51, 0.86), T2 = mat2(0.6, -0.8, 0.8, 0.6);
+  Surf bx = layerAt(T1 * wp.zy / vec2(83.0, 71.0) + bend * 0.5, ${L.ROCK}.0);
+  Surf by = layerAt(wp.xz / 90.0, ${L.ROCK}.0);
+  Surf bz = layerAt(T1 * wp.xy / vec2(83.0, 71.0) + bend * 0.5, ${L.ROCK}.0);
+  Surf cx = layerAt(T2 * wp.zy / 23.0 + bend, ${L.ROCK}.0);
+  Surf cz = layerAt(T2 * wp.xy / 23.0 + bend, ${L.ROCK}.0);
+  bx.n.xy = bx.n.xy * T1; bz.n.xy = bz.n.xy * T1;
+  cx.n.xy = cx.n.xy * T2; cz.n.xy = cz.n.xy * T2;
+  bigH = bx.h * bw.x + by.h * bw.y + bz.h * bw.z;
+  vec3 b1 = vec3(0.0, bx.n.y, bx.n.x) * sign(gn.x) * bw.x + vec3(by.n.x, 0.0, by.n.y) * bw.y + vec3(bz.n.x, bz.n.y, 0.0) * sign(gn.z) * bw.z;
+  vec3 b2 = vec3(0.0, cx.n.y, cx.n.x) * sign(gn.x) * bw.x + vec3(cz.n.x, cz.n.y, 0.0) * sign(gn.z) * bw.z;
+  rockN = normalize(rockN + (b1 * 1.0 + b2 * 0.45 * (1.0 - smoothstep(500.0, 1500.0, camDist))) * bigW);
+  rock.albedo *= mix(1.0, 0.5 + 0.95 * bigH, bigW);
+  rock.ao *= mix(1.0, 0.45 + 0.55 * smoothstep(0.1, 0.5, bigH), bigW);
+}
+if (uLandform > 1.5) {
+  // Canyon walls: beds of cream, rust and maroon, wavering a little, with
+  // dark varnish running down from the rims.
+  float yy = wp.y + (fbm3(wp.xz * 0.011) - 0.5) * 16.0 + (vnoise(wp.xz * 0.06) - 0.5) * 2.5;
+  float bed = vnoise(vec2(yy * 0.11, 3.0)) * 0.6 + vnoise(vec2(yy * 0.37, 9.0)) * 0.4;
+  float thin = smoothstep(0.62, 0.7, vnoise(vec2(yy * 1.1, 17.0)));
+  vec3 beds = mix(vec3(0.56, 0.6, 0.72), vec3(1.42, 1.5, 1.62), smoothstep(0.3, 0.72, bed));
+  beds = mix(beds, vec3(0.72, 0.5, 0.5), thin * 0.55);
+  rock.albedo *= beds;
+  float varnish = smoothstep(0.52, 0.78, fbm3(vec2((wp.x + wp.z) * 0.09, wp.y * 0.012))) * smoothstep(0.35, 0.7, slope);
+  rock.albedo = mix(rock.albedo, vec3(0.09, 0.045, 0.035), varnish * 0.5);
+}
 rock.n = vec3(0.0, 0.0, 1.0);
 
 Surf sand = layerAt(wp.xz / 3.5, ${L.SAND}.0);
@@ -270,6 +318,21 @@ vec3 worldN = normalize(mix(planarN, rockN, wRock / wSum));
 // Macro variation so the land is not one flat colour from far away.
 float macro = 0.78 + 0.44 * fbm3(wp.xz * 0.008 + 3.0);
 vec3 albedo = acc.albedo * macro * (0.88 + 0.24 * nz2);
+// Woods on the far slopes, where there are no tree models: dark, clumped
+// canopy up to the tree line, thinning on steep and high ground.
+if (uLandform < 1.5) {
+  float wood = smoothstep(260.0, 520.0, camDist) * (1.0 - near);
+  float line = uLandform > 0.5 ? uSnowLine + 6.0 : uWater + 150.0;
+  wood *= 1.0 - smoothstep(line - 55.0, line, wp.y + (nz - 0.5) * 50.0);
+  wood *= smoothstep(uWater + 5.0, uWater + 12.0, wp.y);
+  wood *= smoothstep(uLandform > 0.5 ? 0.3 : 0.44, uLandform > 0.5 ? 0.46 : 0.6, fbm3(wp.xz * 0.0065 + 5.0) + (nz2 - 0.5) * 0.12);
+  wood *= 1.0 - smoothstep(0.34, 0.5, slope);
+  float crowns = vnoise(wp.xz * 0.19) * 0.6 + vnoise(wp.xz * 0.47) * 0.4;
+  vec3 canopy = mix(vec3(0.012, 0.028, 0.012), vec3(0.05, 0.085, 0.03), crowns * crowns * 1.5);
+  albedo = mix(albedo, canopy, wood * smoothstep(0.2, 0.42, crowns + wood * 0.3));
+  worldN = normalize(worldN + vec3(vnoise(wp.xz * 0.19 + 3.0) - 0.5, 0.0, vnoise(wp.xz * 0.19 + 7.0) - 0.5) * wood * 1.1);
+  acc.rough = mix(acc.rough, 0.95, wood);
+}
 // Damp, darker sand at the waterline.
 albedo *= mix(0.55, 1.0, max(smoothstep(0.0, 0.9, wp.y - uWater), near));
 // Under water: light is absorbed (reds first) on the way down and back.
@@ -383,6 +446,7 @@ tn = normalize(mix(tn, vec3(0.0, 0.0, 1.0), paint * 0.7));
 
 // Wet road (by theme): darker, glossy, with puddles that mirror the sky.
 float puddle = 0.0;
+float wetness = 0.0;
 if (uWet > 0.0) {
   float pn = fbm3(wp.xz * 0.09 + 11.0);
   puddle = smoothstep(0.62 - uWet * 0.12, 0.7 - uWet * 0.12, pn - h * 0.18) * uWet;
@@ -391,6 +455,31 @@ if (uWet > 0.0) {
   rough = mix(rough, rough * 0.45, damp);
   rough = mix(rough, 0.03, puddle);
   tn = normalize(mix(tn, vec3(0.0, 0.0, 1.0), puddle));
+  wetness = clamp(damp * 0.62 + puddle * 0.55, 0.0, 1.0) * uWet;
+}
+// Raindrops landing: rings that spread and fade, a glint where each hits.
+float splash = 0.0;
+if (uRain > 0.0 && camDist < 34.0) {
+  float reach = 1.0 - smoothstep(16.0, 34.0, camDist);
+  vec2 ring = vec2(0.0);
+  for (int k = 0; k < 3; k++) {
+    float cell = k == 0 ? 0.34 : k == 1 ? 0.23 : 0.47;
+    vec2 g = wp.xz / cell + float(k) * 17.3;
+    vec2 id = floor(g);
+    vec3 r3 = fract(sin(vec3(dot(id, vec2(127.1, 311.7)), dot(id, vec2(269.5, 183.3)), dot(id, vec2(419.2, 71.9)))) * 43758.5453);
+    float t = uTime * (1.5 + r3.z) + r3.x * 9.0;
+    float turn = floor(t);
+    t = fract(t);
+    vec2 jit = fract(sin(vec2(dot(id + turn, vec2(12.9, 78.2)), dot(id - turn, vec2(39.3, 11.1)))) * 43758.5453);
+    vec2 d = fract(g) - 0.25 - 0.5 * jit;
+    float r = length(d);
+    float front = r - t * 0.25;
+    float wave = sin(front * 70.0) * exp(-front * front * 900.0) * (1.0 - t);
+    ring += d / max(r, 1e-3) * wave;
+    splash += smoothstep(0.045, 0.0, r) * step(t, 0.16);
+  }
+  tn = normalize(tn + vec3(ring * (0.12 + 0.5 * puddle) * reach, 0.0));
+  splash *= reach;
 }
 
 // Tangent frame: u across (right), s along the road.
@@ -435,8 +524,11 @@ export function roadMaterial() {
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        totalEmissiveRadiance += albedo * lampLight(s, u, hw - uHalfWidth);`,
-      );
+        totalEmissiveRadiance += albedo * lampLight(s, u, hw - uHalfWidth) + uHorizon * splash * 0.5;`,
+      )
+      // How wet it is rides in the alpha above one: post.js mirrors the
+      // scene in whatever says it is wet.
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = 1.0 + wetness;');
   };
   m.customProgramCacheKey = () => 'road';
   return withAtmosphere(m);
@@ -646,14 +738,16 @@ export function buildWorld(data, materials) {
     }
   };
   const r = data.ranges;
-  // Terrain: tiles of ~240 m so off-screen land is culled.
+  // Terrain: tiles of ~320 m so off-screen land is culled.
   // The terrain range carries the road surface too, so both ranges are
   // split by material kind.
   for (const [kind, tris] of splitByKind(data, r[0], r[1])) {
-    if (kind === KIND.TERRAIN) add(tris, materials.ground, { cast: true, tile: 240 });
+    if (kind === KIND.TERRAIN) add(tris, materials.ground, { cast: true, tile: 320 });
     else addKind(kind, tris);
   }
   for (const [kind, tris] of splitByKind(data, r[2], r[3])) addKind(kind, tris);
+  // The land beyond the circuit, out to the horizon: a few big tiles.
+  add(data.indices.subarray(r[6], r[6] + r[7]), materials.ground, { cast: false, receive: false, tile: 2400 });
   return group;
 
   function addKind(kind, tris) {
@@ -663,7 +757,7 @@ export function buildWorld(data, materials) {
       : kind === KIND.KERB ? materials.kerb
       : kind === KIND.BARRIER ? materials.barrier
       : materials.plain;
-    add(tris, mat, { cast: kind !== KIND.ROAD && kind !== KIND.TERRAIN, tile: 160 });
+    add(tris, mat, { cast: kind !== KIND.ROAD && kind !== KIND.TERRAIN, tile: 260 });
   }
 }
 
@@ -675,6 +769,7 @@ export function setWorldTheme(theme) {
   WORLD_UNIFORMS.uDryTint.value.copy(tint(T.GRASS_DRY, REF.dry));
   WORLD_UNIFORMS.uRockTint.value.copy(tint(T.ROCK, REF.rock));
   WORLD_UNIFORMS.uSandTint.value.copy(tint(T.SAND, REF.sand));
+  WORLD_UNIFORMS.uLandform.value = theme[T.LANDFORM];
   WORLD_UNIFORMS.uSnowLine.value = theme[T.SNOW_LINE];
   WORLD_UNIFORMS.uWater.value = theme[T.WATER_LEVEL];
   const lamps = theme[T.LAMPS] > 0;
@@ -687,5 +782,5 @@ export function setWorldTheme(theme) {
   WORLD_UNIFORMS.uGridStart.value = theme[T.LENGTH];
   // The alpine circuit has just had a shower: damp road, standing water.
   // Damp, not soaked: a soaked road turns the low sun into one blown-out sheet.
-  WORLD_UNIFORMS.uWet.value = theme[T.LANDFORM] === 1 ? 0.18 : 0;
+  WORLD_UNIFORMS.uWet.value = theme[T.LANDFORM] === 1 ? 0.08 : 0;
 }

@@ -56,7 +56,7 @@ void main() {
   // Lit from above by the sky, with the sun scattering forward through it.
   vec3 toCam = normalize(cameraPosition - vWorld);
   float fwd = pow(max(dot(-toCam, uSunDir), 0.0), 4.0);
-  vec3 lit = uSunColor * (0.06 * max(uSunDir.y + 0.3, 0.1) + 0.08 * fwd) + uZenith * 0.6 + uGround * 0.2;
+  vec3 lit = uSunColor * (0.06 * max(uSunDir.y + 0.3, 0.1) + 0.08 * fwd) + uZenith * 0.6 + uHorizon * 0.25 * uDark + uGround * 0.2;
   vec3 col = vColor.rgb * lit * (0.85 + 0.3 * n);
   col = applyHaze(col, vWorld, cameraPosition);
   gl_FragColor = vec4(col * a, a);
@@ -130,14 +130,16 @@ export class Particles {
     scene.add(this.smoke.mesh, this.glow.mesh);
   }
 
-  update(f) {
+  // `spray` is weather.js's pool of wheel mist.
+  update(f, spray = null) {
+    const extra = spray ? spray.count : 0;
     const nb = f[F.N_BIKES];
     const np = f[F.N_PARTICLES];
     const base = FRAME_HEADER + nb * BIKE_STRIDE;
     let ns = 0;
     let ng = 0;
     for (let i = 0; i < np; i++) f[base + i * PARTICLE_STRIDE] > 0.5 ? ng++ : ns++;
-    this.smoke.grow(ns);
+    this.smoke.grow(ns + extra);
     this.glow.grow(ng);
     let is = 0;
     let ig = 0;
@@ -149,6 +151,16 @@ export class Particles {
       b.pos.array.set([f[o + 1], f[o + 2], f[o + 3], f[o + 4]], k);
       b.col.array.set([f[o + 5], f[o + 6], f[o + 7], f[o + 8]], k);
       b.vel.array.set([f[o + 9], f[o + 10], f[o + 11], f[o + 12]], k);
+    }
+    for (let i = 0; i < extra; i++) {
+      const s = spray.out;
+      const k = is++ * 4;
+      const q = i * 8;
+      for (let c = 0; c < 4; c++) {
+        this.smoke.pos.array[k + c] = s[q + c];
+        this.smoke.col.array[k + c] = s[q + 4 + c];
+        this.smoke.vel.array[k + c] = 0;
+      }
     }
     for (const [b, n] of [
       [this.smoke, is],

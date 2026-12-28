@@ -389,59 +389,119 @@ vec4 C(vec2 uv, float h) { return vec4(vec3(0.5), 0.05); }`,
   },
 };
 
-// Alpha-tested foliage cards: rgb albedo (sqrt), a coverage.
+// Alpha-tested foliage cards: rgb albedo (sqrt), a coverage. Cards are
+// painted full, with most of the square covered, because a thin card turns
+// into scattered dots a few dozen metres away.
 export const CARDS = {
   pine: /* glsl */ `
+float seg(vec2 p, vec2 a, vec2 b, out float t) {
+  vec2 ab = b - a;
+  t = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
+  return length(p - a - ab * t);
+}
 vec4 card(vec2 uv) {
-  // A drooping spray: a central twig with needles fanning off both sides.
-  vec2 p = uv * 2.0 - 1.0;
-  p.y += 0.15 * p.x * p.x;
-  float stem = (1.0 - smoothstep(0.0, 0.025, abs(p.y))) * step(-0.95, p.x) * step(p.x, 0.9);
-  float needles = 0.0;
-  for (int i = 0; i < 40; i++) {
+  // A flat spray of spruce: a stem along u with side twigs, each a brush
+  // of short needles, hanging a little at the tips.
+  vec2 p = vec2(uv.x, uv.y * 2.0 - 1.0);
+  float a = 0.0;
+  float shade = 0.0;
+  float wood = 0.0;
+  float t;
+  for (int i = 0; i < 30; i++) {
     float fi = float(i);
-    float x = -0.9 + fi * 0.045;
-    float len = 0.42 * (1.0 - abs(x) * 0.6) * (0.8 + 0.4 * hash12(vec2(fi, 1.0)));
-    for (int s = 0; s < 2; s++) {
-      float side = s == 0 ? 1.0 : -1.0;
-      vec2 dir = normalize(vec2(0.55, side));
-      vec2 d = p - vec2(x, 0.0);
-      float along = dot(d, dir);
-      float across = abs(dot(d, vec2(-dir.y, dir.x)));
-      needles = max(needles, (1.0 - smoothstep(0.006, 0.016, across)) * step(0.0, along) * step(along, len));
+    float side = mod(fi, 2.0) < 0.5 ? 1.0 : -1.0;
+    float x0 = 0.02 + fi * 0.031;
+    float len = (1.0 - pow(x0, 2.2)) * 0.95 * (0.8 + 0.3 * hash12(vec2(fi, 2.0))) * smoothstep(-0.12, 0.2, x0);
+    vec2 A = vec2(x0, 0.0);
+    vec2 B = A + vec2(0.2 + 0.1 * hash12(vec2(fi, 5.0)), side * len);
+    float d = seg(p, A, B, t);
+    float w = 0.066 * (1.0 - 0.45 * t);
+    float brush = 0.62 + 0.38 * abs(sin(t * 46.0 * len + fi * 2.0));
+    float in_ = 1.0 - smoothstep(w * brush * 0.86, w * brush, d);
+    if (in_ > 0.0) {
+      float s = 0.45 + 0.55 * t + 0.25 * (1.0 - d / w);
+      shade = mix(shade, s, in_);
+      a = max(a, in_);
+    }
+    wood = max(wood, (1.0 - smoothstep(0.004, 0.009, d)) * (1.0 - t));
+  }
+  float d = seg(p, vec2(0.0), vec2(0.97, 0.0), t);
+  a = max(a, 1.0 - smoothstep(0.07, 0.085, d * (0.8 + 0.4 * abs(sin(p.x * 90.0)))));
+  wood = max(wood, (1.0 - smoothstep(0.006, 0.014, d)));
+  vec3 c = mix(vec3(0.02, 0.055, 0.025), vec3(0.085, 0.17, 0.065), clamp(shade, 0.0, 1.0));
+  // New growth at the tips is paler.
+  c = mix(c, vec3(0.17, 0.25, 0.09), smoothstep(0.72, 1.0, p.x) * 0.5);
+  c = mix(c, vec3(0.09, 0.06, 0.035), wood * 0.7);
+  return vec4(c, a);
+}`,
+  tuft: /* glsl */ `
+vec4 card(vec2 uv) {
+  // Long pine needles bursting from several twig ends.
+  vec2 p = uv * 2.0 - 1.0;
+  float a = 0.0;
+  vec3 c = vec3(0.03, 0.07, 0.025);
+  for (int k = 0; k < 13; k++) {
+    vec3 r = hash32(vec2(float(k), 21.0));
+    vec2 o = (r.xy * 2.0 - 1.0) * 0.62;
+    vec2 d = p - o;
+    float l = length(d);
+    float ang = atan(d.y, d.x);
+    float R = 0.3 + 0.14 * r.z;
+    float spikes = abs(fract(ang / 6.2831853 * 34.0 + r.z) - 0.5) * 2.0;
+    float in_ = step(spikes, 0.9 * (1.0 - l / R) + 0.18) * step(l, R);
+    if (in_ > 0.5) {
+      a = 1.0;
+      c = mix(vec3(0.03, 0.075, 0.025), vec3(0.12, 0.2, 0.06), l / R * (0.6 + 0.4 * r.x));
     }
   }
-  float a = max(stem, needles);
-  float shade = 0.6 + 0.4 * hash12(floor(uv * 64.0));
-  vec3 c = mix(vec3(0.03, 0.08, 0.03), vec3(0.09, 0.18, 0.07), shade);
-  c = mix(c, vec3(0.12, 0.08, 0.04), stem);
+  return vec4(c, a);
+}`,
+  cypress: /* glsl */ `
+vec4 card(vec2 uv) {
+  // Upward-licking plumes of scale leaves, packed tight.
+  vec2 p = vec2(uv.y * 2.0 - 1.0, uv.x);
+  float a = 0.0;
+  vec3 c = vec3(0.02, 0.05, 0.02);
+  for (int k = 0; k < 34; k++) {
+    vec3 r = hash32(vec2(float(k), 77.0));
+    vec2 o = vec2((r.x * 2.0 - 1.0) * 0.8, r.y * 0.72);
+    vec2 d = p - o;
+    float h = 0.24 + 0.16 * r.z;
+    float t = d.y / h;
+    float w = 0.1 * sin(clamp(t, 0.0, 1.0) * 3.0) * (0.75 + 0.25 * abs(sin(t * 30.0)));
+    if (t > 0.0 && t < 1.0 && abs(d.x - d.y * (r.x - 0.5) * 0.5) < w) {
+      a = 1.0;
+      c = mix(vec3(0.025, 0.06, 0.025), vec3(0.09, 0.155, 0.055), t * (0.6 + 0.4 * r.z));
+    }
+  }
   return vec4(c, a);
 }`,
   broadleaf: /* glsl */ `
 vec4 card(vec2 uv) {
-  // A cluster of overlapping oval leaves on short stalks.
+  // A bough's worth of overlapping leaves, painted back to front.
   vec2 p = uv * 2.0 - 1.0;
   float a = 0.0;
   vec3 col = vec3(0.0);
-  for (int i = 0; i < 72; i++) {
+  for (int i = 0; i < 118; i++) {
     float fi = float(i);
     vec3 r = hash32(vec2(fi, 3.0));
     float ang = r.x * 6.2831;
-    float dist = sqrt(r.y) * 0.74;
+    float dist = sqrt(r.y) * 0.84;
     vec2 c = vec2(cos(ang), sin(ang)) * dist;
-    float rot = ang + (r.z - 0.5) * 1.2;
+    float rot = ang + (r.z - 0.5) * 2.2;
     vec2 d = p - c;
     d = mat2(cos(rot), -sin(rot), sin(rot), cos(rot)) * d;
-    float len = 0.085 + r.z * 0.05;
-    float e = (d.x / len) * (d.x / len) + (d.y / (len * 0.45)) * (d.y / (len * 0.45));
-    float leaf = 1.0 - smoothstep(0.85, 1.0, e);
-    float vein = 1.0 - smoothstep(0.0, 0.012, abs(d.y));
+    float len = 0.115 + r.z * 0.06;
+    float x = d.x / len;
+    // Pointed oval.
+    float half_ = 0.5 * (1.0 - x * x) * (1.0 - 0.25 * x);
+    float leaf = step(abs(x), 1.0) * (1.0 - smoothstep(half_ * 0.86, half_, abs(d.y / len)));
     if (leaf > 0.01) {
-      // Leaves deeper in the cluster sit in shade and read darker.
-      vec3 lc = mix(vec3(0.05, 0.12, 0.03), vec3(0.16, 0.26, 0.06), r.y);
-      lc *= 0.7 + 0.3 * fi / 72.0;
-      lc *= 0.75 + 0.35 * (d.x / len * 0.5 + 0.5);
-      lc = mix(lc, lc * 1.4, vein * 0.5);
+      vec3 lc = mix(vec3(0.045, 0.1, 0.022), vec3(0.17, 0.27, 0.055), fract(r.y * 7.0 + r.z));
+      // Later leaves lie on top and catch the light.
+      lc *= 0.42 + 0.68 * fi / 118.0;
+      lc *= 0.82 + 0.26 * x;
+      lc *= 1.0 + 0.35 * (1.0 - smoothstep(0.0, 0.05, abs(d.y / len)));
       col = mix(col, lc, leaf);
       a = max(a, leaf);
     }
@@ -450,18 +510,25 @@ vec4 card(vec2 uv) {
 }`,
   palm: /* glsl */ `
 vec4 card(vec2 uv) {
-  // A frond: central rib along u with long leaflets either side, drooping.
+  // Half a frond: rib along v = 0, long leaflets swept towards the tip and
+  // overlapping, so the blade stays solid until its ragged edge.
   float x = uv.x;
-  float y = uv.y * 2.0 - 1.0;
-  float rib = 1.0 - smoothstep(0.0, 0.03, abs(y));
-  float taper = sin(x * 3.14159) * (1.0 - x * 0.35);
-  float k = fract(x * 34.0);
-  float leaflet = (1.0 - smoothstep(0.25, 0.45, abs(k - 0.5) * 2.0 - abs(y) * 0.6 + 0.1));
-  leaflet *= step(abs(y), taper * 0.95);
-  float a = max(rib * step(0.02, x), leaflet);
-  float tone = 0.7 + 0.3 * hash12(vec2(floor(x * 34.0), step(0.0, y)));
-  vec3 c = mix(vec3(0.07, 0.13, 0.03), vec3(0.2, 0.28, 0.07), tone * (0.6 + 0.4 * abs(y)));
-  c = mix(c, vec3(0.3, 0.27, 0.12), rib);
+  float y = uv.y;
+  float sweep = x - y * 0.16;
+  float k = sweep * 30.0;
+  float id = floor(k);
+  float f = abs(fract(k) - 0.5) * 2.0;
+  float len = (0.72 + 0.28 * hash12(vec2(id, 4.0))) * (1.0 - 0.55 * pow(max(sweep, 0.0), 3.0)) * smoothstep(-0.02, 0.1, sweep);
+  float t = y / max(len, 0.01);
+  float leaflet = step(t, 1.0) * step(f, 1.02 - 0.75 * pow(clamp(t, 0.0, 1.0), 2.4)) * step(sweep, 0.985);
+  float rib = 1.0 - smoothstep(0.03, 0.05, y);
+  float a = max(leaflet, rib * step(x, 0.97));
+  float tone = 0.55 + 0.45 * hash12(vec2(id, 9.0));
+  vec3 c = mix(vec3(0.055, 0.1, 0.025), vec3(0.2, 0.27, 0.07), tone * (0.45 + 0.55 * t));
+  c *= 1.0 - 0.4 * smoothstep(0.55, 1.0, f);
+  // Sun-bleached, drying tips.
+  c = mix(c, vec3(0.42, 0.34, 0.15), smoothstep(0.78, 1.0, t) * 0.55);
+  c = mix(c, vec3(0.34, 0.32, 0.13), rib);
   return vec4(c, a);
 }`,
 };

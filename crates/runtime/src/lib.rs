@@ -620,7 +620,7 @@ impl Session {
                 }
             }
             if b.boosting {
-                let exhaust = b.pos - fwd * 0.75 + right * 0.2 + Vec3::Y * 0.62;
+                let exhaust = b.pos - fwd * 0.62 + right * 0.21 + Vec3::Y * 0.5;
                 for _ in 0..2 {
                     let j = Vec3::new(
                         self.rng.next_f32_in(-0.3, 0.3),

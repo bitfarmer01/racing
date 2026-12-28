@@ -148,3 +148,26 @@ capped at 1.5.
 
 No browser run was possible in this environment (no browser or GPU), so
 in-browser frame times on real hardware are still to be recorded.
+
+## three.js renderer: roadsides, new bike and rider, rain and night (2026-12)
+
+Measured in headless Chrome with software rendering at 960x540, high
+quality, the race camera at 12, 20 and 30 s of the same race, `main`
+(5670f6b) against this branch. Draw calls and triangles cover every pass
+(shadows and water reflection too).
+
+| | Golden Coast | Alpine Lake | Dusk Canyon |
+|---|---|---|---|
+| draw calls, main | 1,206-2,123 | 2,033-2,716 | 2,096-2,731 |
+| draw calls, branch | 296-370 | 304-346 | 259-277 |
+| triangles, main | 1.8-3.5 M | 3.3-4.0 M | 4.8-6.1 M |
+| triangles, branch | 1.5 M | 1.5-1.9 M | 1.0-1.2 M |
+| software frame, main | 5.4 s | 5.0 s | 5.8 s |
+| software frame, branch | 6.1 s (+14 %) | 7.4 s (+49 %) | 4.3 s (-25 %) |
+
+Software frames are nearly all pixel shading, so they say what the picture
+costs per pixel, not how fast a graphics card is. Alpine Lake pays for
+foliage over most of the screen and for cliff-scale rock on the mountains.
+The draw calls are what a browser's CPU side pays for, and those fell by
+70 to 90 %: a bike is eight draws and its rider one, where it was over a
+hundred. Rain adds one full-screen reflection pass.

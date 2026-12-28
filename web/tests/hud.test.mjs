@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import {
   formatTime, ordinal, decodeCues, parseTracks, parseStandings, fitMap, ResolutionGovernor, CUE,
-  DIFFICULTIES, pickDifficulty,
+  DIFFICULTIES, pickDifficulty, CONDITIONS, pickCondition,
 } from '../hud.js';
 
 test('formatTime renders minutes, seconds and milliseconds', () => {
@@ -47,6 +48,15 @@ test('resolution governor drops under load and recovers when calm', () => {
   for (let i = 0; i < 2000; i++) g.sample(10);
   assert.ok(g.scale > low && g.scale <= 1.0);
   assert.equal(g.sample(1000), g.scale, 'ignores long stalls');
+});
+
+test('conditions match the renderer and unknown picks fall back to clear', async () => {
+  // weather.js pulls in three.js, so read its table instead of importing it.
+  const src = await readFile(new URL('../gfx/src/weather.js', import.meta.url), 'utf8');
+  for (const c of CONDITIONS) assert.match(src, new RegExp(`^  '?${c.slug}'?: \\{ rain: [01], night: [01] \\}`, 'm'), c.slug);
+  assert.equal(pickCondition('night-rain'), 'night-rain');
+  assert.equal(pickCondition(null), 'clear');
+  assert.equal(pickCondition('snow'), 'clear');
 });
 
 test('difficulty list matches the game and unknown picks fall back to normal', () => {

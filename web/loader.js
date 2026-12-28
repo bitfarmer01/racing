@@ -5,7 +5,7 @@
 import { RaceAudio } from './audio.js';
 import {
   HUD, CUE, REDLINE_RPM, MAX_RPM, formatTime, ordinal, decodeCues, parseTracks, parseStandings, fitMap,
-  ResolutionGovernor, DIFFICULTIES, pickDifficulty, WEAPONS,
+  ResolutionGovernor, DIFFICULTIES, pickDifficulty, CONDITIONS, pickCondition, WEAPONS,
 } from './hud.js';
 import {
   UPGRADES, MAX_LEVEL, loadSeason, saveSeason, bankRace, payout, fit, money,
@@ -25,7 +25,7 @@ function replaceCanvas() {
 const ui = {
   boot: $('boot'), bootStatus: $('boot-status'), menu: $('menu'), tracks: $('tracks'), start: $('start'),
   hud: $('hud'), pos: $('h-pos'), suf: $('h-suf'), of: $('h-of'), lap: $('h-lap'), time: $('h-time'), best: $('h-best'),
-  bal: $('h-bal'), guard: $('h-guard'), strike: $('h-strike'), weapon: $('h-weapon'), ups: $('ups'), rPay: $('r-pay'), levels: $('levels'), speed: $('h-speed'), gear: $('h-gear'), boost: $('h-boost'), boostLbl: $('h-boostlbl'), draft: $('draft'),
+  bal: $('h-bal'), guard: $('h-guard'), strike: $('h-strike'), weapon: $('h-weapon'), ups: $('ups'), rPay: $('r-pay'), levels: $('levels'), sky: $('sky'), speed: $('h-speed'), gear: $('h-gear'), boost: $('h-boost'), boostLbl: $('h-boostlbl'), draft: $('draft'),
   count: $('count'), banner: $('banner'), toast: $('toast'), hint: $('hint'), flash: $('flash'),
   tach: $('tach'), minimap: $('minimap'),
   pause: $('pause'), pauseSub: $('pause-sub'), resume: $('resume'), restart: $('restart'), quit: $('quit'),
@@ -182,6 +182,7 @@ let wasm = null;
 let tracks = [];
 let selected = 0;
 let difficulty = pickDifficulty(localStorage.getItem('difficulty'));
+let condition = pickCondition(params.get('conditions') || localStorage.getItem('conditions'));
 let season = loadSeason(localStorage.getItem('season'));
 let mode = 'menu'; // menu | race | paused | results
 let outline = null;
@@ -218,23 +219,43 @@ function renderTrackList() {
   });
 }
 
-function renderLevels() {
-  ui.levels.innerHTML = '';
-  for (const d of DIFFICULTIES) {
+// A row of choices, one of them picked.
+function renderChoices(row, choices, picked, pick) {
+  row.innerHTML = '';
+  for (const c of choices) {
     const b = document.createElement('button');
-    b.className = 'level' + (d.slug === difficulty ? ' sel' : '');
+    b.className = 'level' + (c.slug === picked ? ' sel' : '');
     b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', String(d.slug === difficulty));
+    b.setAttribute('aria-checked', String(c.slug === picked));
     b.innerHTML = '<b></b><small></small>';
-    b.querySelector('b').textContent = d.name;
-    b.querySelector('small').textContent = d.blurb;
-    b.addEventListener('click', () => {
-      difficulty = d.slug;
-      localStorage.setItem('difficulty', difficulty);
-      renderLevels();
-    });
-    ui.levels.appendChild(b);
+    b.querySelector('b').textContent = c.name;
+    b.querySelector('small').textContent = c.blurb;
+    b.title = c.blurb;
+    b.addEventListener('click', () => pick(c.slug));
+    row.appendChild(b);
   }
+}
+
+function renderLevels() {
+  renderChoices(ui.levels, DIFFICULTIES, difficulty, (slug) => {
+    difficulty = slug;
+    localStorage.setItem('difficulty', difficulty);
+    renderLevels();
+  });
+}
+
+// Weather and hour: only the three.js renderer draws them, so the row stays
+// hidden on the classic one.
+function renderSky() {
+  const can = typeof game.set_conditions === 'function';
+  show(ui.sky, can);
+  if (!can) return;
+  renderChoices(ui.sky, CONDITIONS, condition, (slug) => {
+    condition = slug;
+    localStorage.setItem('conditions', condition);
+    game.set_conditions(condition);
+    renderSky();
+  });
 }
 
 function storeSeason() {
@@ -693,6 +714,8 @@ window.addEventListener('pointerdown', () => audio.unlock(), { once: false });
     });
     renderTrackList();
     renderLevels();
+    renderSky();
+    game.set_conditions?.(condition);
     renderGarage();
     if (localStorage.getItem('muted')) {
       audio.setMuted(true);

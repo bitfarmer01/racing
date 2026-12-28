@@ -1,201 +1,48 @@
-// Trackside dressing: trees, cacti, rocks, street lamps, grandstands, the
-// start gantry and marshal posts. Each kind is one instanced mesh built
-// from procedural geometry, with wind on everything that grows.
+// Trackside dressing: which model each prop on the circuit gets, the
+// materials for everything that grows, and the grass on the verges. The
+// models are in flora.js (plants) and built.js (everything man-made);
+// fields.js draws them with levels of detail.
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { NOISE } from './glsl.js';
+import { LAMP_UNPACK, NOISE } from './glsl.js';
 import { ATMO, SKY_GLSL, withAtmosphere } from './atmosphere.js';
-import { packed, patch } from './materials.js';
-import { PROP, PROP_STRIDE, T } from './layout.js';
+import * as built from './built.js';
+import { Field, albedoMaterial, bakeImpostor, impostorQuad } from './fields.js';
+import * as flora from './flora.js';
+import { cutout, packed, patch } from './materials.js';
+import { PROP, PROP_STRIDE, T, TUFT_STRIDE } from './layout.js';
+import { beam, box, build, cyl, sway, tube } from './shapes.js';
+import { paintSigns } from './signs.js';
+import { floodlights } from './weather.js';
 import { WORLD_UNIFORMS } from './world.js';
 
 export const PROP_UNIFORMS = {
   uWind: { value: 1 },
   uStartLights: { value: 0 },
   uLampGlow: { value: 0 },
+  uNight: WORLD_UNIFORMS.uNight,
+  uLeaf: { value: new THREE.Vector3(1, 1, 1) },
 };
 
-// --------------------------------------------------------- tiny helpers --
-
-function rng(seed) {
-  let s = seed >>> 0 || 1;
-  return () => {
-    s ^= s << 13;
-    s ^= s >>> 17;
-    s ^= s << 5;
-    return ((s >>> 0) % 100000) / 100000;
-  };
-}
-
-// Sets a per-vertex sway weight (0 at the base, 1 at the top).
-function sway(g, height, power = 2) {
-  const p = g.attributes.position;
-  const w = new Float32Array(p.count);
-  for (let i = 0; i < p.count; i++) w[i] = Math.pow(Math.min(1, Math.max(0, p.getY(i) / height)), power);
-  g.setAttribute('aSway', new THREE.BufferAttribute(w, 1));
-  return g;
-}
-
-function noSway(g) {
-  g.setAttribute('aSway', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count), 1));
-  return g;
-}
-
-// Normalises a geometry to the attribute set every prop part shares.
-function clean(g) {
-  g = g.index ? g.toNonIndexed() : g;
-  for (const k of Object.keys(g.attributes)) {
-    if (!['position', 'normal', 'uv', 'aSway'].includes(k)) g.deleteAttribute(k);
-  }
-  if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
-  if (!g.attributes.aSway) noSway(g);
-  return g;
-}
-
-// A tube along a list of points with radii.
-function tube(points, radii, radial = 8, uScale = 1) {
-  const pos = [];
-  const nrm = [];
-  const uv = [];
-  const idx = [];
-  const n = points.length;
-  let len = 0;
-  const up = new THREE.Vector3(0, 1, 0);
-  for (let i = 0; i < n; i++) {
-    const p = points[i];
-    const t = new THREE.Vector3().subVectors(points[Math.min(i + 1, n - 1)], points[Math.max(i - 1, 0)]).normalize();
-    let a = new THREE.Vector3().crossVectors(t, up);
-    if (a.lengthSq() < 1e-4) a.set(1, 0, 0);
-    a.normalize();
-    const b = new THREE.Vector3().crossVectors(a, t).normalize();
-    if (i > 0) len += p.distanceTo(points[i - 1]);
-    for (let k = 0; k <= radial; k++) {
-      const ang = (k / radial) * Math.PI * 2;
-      const d = a.clone().multiplyScalar(Math.cos(ang)).addScaledVector(b, Math.sin(ang));
-      pos.push(p.x + d.x * radii[i], p.y + d.y * radii[i], p.z + d.z * radii[i]);
-      nrm.push(d.x, d.y, d.z);
-      uv.push(k / radial, len * uScale);
-    }
-  }
-  for (let i = 0; i < n - 1; i++) {
-    for (let k = 0; k < radial; k++) {
-      const a = i * (radial + 1) + k;
-      const b = a + radial + 1;
-      idx.push(a, b, a + 1, a + 1, b, b + 1);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  return g;
-}
-
-// A foliage card: a quad from `base` reaching `dir` (length) with a given
-// width, bent down by `droop`; normals point away from `centre` so the
-// whole crown shades like one soft volume.
-function card(base, dir, side, len, width, droop, centre, segs = 3) {
-  const pos = [];
-  const nrm = [];
-  const uv = [];
-  const idx = [];
-  for (let i = 0; i <= segs; i++) {
-    const t = i / segs;
-    const c = base.clone().addScaledVector(dir, len * t);
-    c.y -= droop * t * t;
-    for (const s of [-1, 1]) {
-      const w = width * (0.5 + 0.5 * Math.sin(Math.PI * Math.min(1, t * 1.1 + 0.1)));
-      const p = c.clone().addScaledVector(side, s * w * 0.5);
-      pos.push(p.x, p.y, p.z);
-      const n = p.clone().sub(centre);
-      n.y += 0.6 * len;
-      n.normalize();
-      nrm.push(n.x, n.y, n.z);
-      uv.push(t, s < 0 ? 0 : 1);
-    }
-  }
-  for (let i = 0; i < segs; i++) {
-    const a = i * 2;
-    idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  return g;
-}
-
-function box(cx, cy, cz, hx, hy, hz) {
-  const g = new THREE.BoxGeometry(hx * 2, hy * 2, hz * 2);
-  g.translate(cx, cy, cz);
-  return g;
-}
-
-function cyl(x, y0, y1, z, r0, r1, seg = 12, open = false) {
-  const g = new THREE.CylinderGeometry(r1, r0, y1 - y0, seg, 1, open);
-  g.translate(x, (y0 + y1) * 0.5, z);
-  return g;
-}
-
-function beam(a, b, r, seg = 8) {
-  return tube([a, b], [r, r], seg);
-}
-
-// Merge parts into one geometry whose groups follow `slots` (a material
-// index per part).
-function build(parts) {
-  const geoms = parts.map(([g]) => clean(g));
-  const merged = mergeGeometries(geoms, true);
-  merged.groups.forEach((grp, i) => {
-    grp.materialIndex = parts[i][1];
-  });
-  // Merge consecutive groups using the same material.
-  const groups = [];
-  for (const g of merged.groups) {
-    const last = groups[groups.length - 1];
-    if (last && last.materialIndex === g.materialIndex && last.start + last.count === g.start) last.count += g.count;
-    else groups.push({ ...g });
-  }
-  merged.clearGroups();
-  // Re-sort so each material is one draw.
-  const byMat = new Map();
-  for (const g of groups) {
-    if (!byMat.has(g.materialIndex)) byMat.set(g.materialIndex, []);
-    byMat.get(g.materialIndex).push(g);
-  }
-  const pos = merged.attributes.position;
-  const order = [];
-  for (const [, list] of byMat) for (const g of list) for (let i = g.start; i < g.start + g.count; i++) order.push(i);
-  const index = new THREE.BufferAttribute(new Uint32Array(order), 1);
-  merged.setIndex(index);
-  let start = 0;
-  for (const [m, list] of byMat) {
-    const count = list.reduce((a, g) => a + g.count, 0);
-    merged.addGroup(start, count, m);
-    start += count;
-  }
-  merged.computeBoundingSphere();
-  void pos;
-  return merged;
-}
+// Foliage colour by circuit: sea-bleached on the coast, deep in the
+// mountains, autumn cottonwoods in the canyon.
+export const LEAF = [[1.12, 1.02, 0.86], [0.95, 1.05, 0.95], [2.0, 1.22, 0.42]];
 
 // ------------------------------------------------------------ materials --
 
 const VERT_PARS = /* glsl */ `
 attribute float aSway;
-attribute vec3 aProp;
+attribute vec4 aProp;
+${LAMP_UNPACK}
 uniform float uTime;
 uniform float uWind;
-varying vec3 vProp;
+varying vec4 vProp;
 varying vec3 vPWorld;
 varying float vSway;
 `;
 
 const VERT_WIND = /* glsl */ `
-vProp = aProp;
+vProp = vec4(aProp.xyz, lampOn(aProp.w));
 vSway = aSway;
 {
   float t = uTime * 1.6 + aProp.y;
@@ -233,11 +80,13 @@ function propPatch(material, key, fragFn) {
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <common>',
         `#include <common>
-varying vec3 vProp;
+varying vec4 vProp;
 varying vec3 vPWorld;
 varying float vSway;
 uniform float uStartLights;
 uniform float uLampGlow;
+uniform float uWet, uLamp, uNight;
+uniform vec3 uLeaf;
 ${NOISE}
 #ifndef ATMO_SKY
 #define ATMO_SKY
@@ -250,51 +99,140 @@ ${SKY_GLSL}
   );
 }
 
-function foliageMaterial(cardTex, { hueShift = 0.12 } = {}) {
-  const m = withAtmosphere(
-    new THREE.MeshStandardMaterial({
-      map: cardTex,
-      alphaTest: 0.45,
-      side: THREE.DoubleSide,
-      roughness: 0.8,
-      metalness: 0,
-    }),
-  );
-  return propPatch(
-    m,
-    `foliage${hueShift}`,
-    (shader) => {
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <map_fragment>',
-          `{
-  vec4 pc = texture2D(map, vMapUv);
-  diffuseColor.rgb *= pc.rgb * pc.rgb;
-  diffuseColor.a *= pc.a;
-  // Per-tree tint and a little hue shift between trees.
-  float t = vProp.x;
-  diffuseColor.rgb *= mix(0.75, 1.2, t) * mix(vec3(1.0), vec3(1.15, 1.0, 0.7), ${hueShift.toFixed(3)} * (1.0 - t) * 3.0);
-  // Interior of the crown is darker (self-occlusion).
-  diffuseColor.rgb *= mix(0.5, 1.0, vSway);
-}`,
-        )
-        .replace(
-          '#include <emissivemap_fragment>',
-          `#include <emissivemap_fragment>
-// Light through the leaves when looking towards the sun.
+// How far out trees switch from full models to impostors; both versions
+// fade over the last few metres so the change does not pop.
+export const TREE_NEAR = 85;
+
+// Leaves and grass seen edge-on would otherwise mirror the whole sky and
+// turn white: only rain gives them a shine.
+const MATTE = /* glsl */ `#include <lights_physical_fragment>
+material.specularColor *= 0.12 + 0.5 * uWet;
+material.specularF90 *= 0.05 + 0.12 * uWet;`;
+
+// Lamps, the wet and the sun shining through, for anything that grows.
+const LEAF_LIGHT = /* glsl */ `#include <emissivemap_fragment>
 {
   vec3 vdir = normalize(vPWorld - cameraPosition);
   float back = pow(max(dot(vdir, uSunDir), 0.0), 3.0);
-  totalEmissiveRadiance += diffuseColor.rgb * uSunColor * back * 0.22 * (0.4 + 0.6 * vSway);
+  totalEmissiveRadiance += diffuseColor.rgb * uSunColor * back * 0.2 * (0.35 + 0.65 * vSway) * leafDay;
+  totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.68, 0.38) * vProp.w * 0.7;
+}`;
+
+function foliageMaterial(cardTex, { hueShift = 0.12, tint = 0xffffff, bloom = null, fade = TREE_NEAR } = {}) {
+  const m = withAtmosphere(
+    new THREE.MeshStandardMaterial({
+      map: cardTex,
+      color: tint,
+      alphaTest: 0.4,
+      side: THREE.DoubleSide,
+      roughness: 0.72,
+      metalness: 0,
+    }),
+  );
+  cutout(m);
+  return propPatch(m, `foliage${hueShift}${bloom ? 'b' : ''}${fade}`, (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <map_fragment>',
+        `{
+  vec4 pc = texture2D(map, vMapUv);
+  // Smaller mips average the gaps in: lift them so far leaves stay solid.
+  vec2 tx = fwidth(vMapUv) * 512.0;
+  float mip = max(0.0, log2(max(max(tx.x, tx.y), 1.0)));
+  diffuseColor.rgb *= pc.rgb * pc.rgb / max(pc.a, 0.35);
+  diffuseColor.a *= clamp(pc.a * (1.0 + mip * 0.22), 0.0, 1.0);
+  float dist = length(vPWorld.xz - cameraPosition.xz);
+  diffuseColor.a *= 1.0 - smoothstep(${(fade - 9).toFixed(1)}, ${(fade + 1).toFixed(1)}, dist);
+  // Per-tree tint and a little hue shift between trees.
+  float t = vProp.x;
+  diffuseColor.rgb *= mix(0.72, 1.22, t) * mix(vec3(1.0), vec3(1.15, 1.0, 0.7), ${hueShift.toFixed(3)} * (1.0 - t) * 3.0);
+  // Interior of the crown is darker (self-occlusion).
+  diffuseColor.rgb *= mix(0.5, 1.0, vSway);
+${bloom ? `  // Some shrubs are in flower.
+  float fl = step(0.62, fract(t * 7.0)) * step(0.6, vnoise(vPWorld.xz * 9.0 + vPWorld.y * 7.0)) * step(0.3, vSway);
+  vec3 fc = fract(t * 13.0) < 0.5 ? vec3(${bloom[0]}) : vec3(${bloom[1]});
+  diffuseColor.rgb = mix(diffuseColor.rgb, fc, fl * 0.85);` : ''}
+  diffuseColor.rgb *= uLeaf * (1.0 - 0.22 * uWet);
 }`,
-        );
+      )
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 0.38, uWet);')
+      .replace('#include <lights_physical_fragment>', MATTE)
+      .replace('#include <emissivemap_fragment>', LEAF_LIGHT.replace('leafDay', '1.0'));
+  });
+}
+
+// The far version: a camera-facing quad wearing the tree's photograph.
+function impostorMaterial(shot, { hueShift = 0.12, from = TREE_NEAR } = {}) {
+  const m = withAtmosphere(new THREE.MeshStandardMaterial({ map: shot.color, alphaTest: 0.35, roughness: 0.85, metalness: 0, side: THREE.DoubleSide }));
+  cutout(m);
+  return patch(
+    m,
+    (shader) => {
+      Object.assign(shader.uniforms, PROP_UNIFORMS, WORLD_UNIFORMS, { tShotN: { value: shot.normal } });
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>
+attribute vec4 iPos;
+attribute vec4 aProp;
+${LAMP_UNPACK}
+varying vec4 vProp;
+varying vec3 vPWorld;
+varying float vSway;
+varying float vFade;
+varying vec3 vRight;
+varying vec3 vToCam;`)
+        .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);')
+        .replace('#include <begin_vertex>', `
+vec3 toCam = vec3(cameraPosition.x - iPos.x, 0.0, cameraPosition.z - iPos.z);
+float dist = length(toCam);
+toCam /= max(dist, 0.001);
+vRight = vec3(toCam.z, 0.0, -toCam.x);
+vToCam = toCam;
+vFade = smoothstep(${(from - 9).toFixed(1)}, ${(from + 1).toFixed(1)}, dist);
+vec3 transformed = iPos.xyz + (vRight * position.x * ${shot.half.toFixed(3)} + vec3(0.0, position.y * ${shot.height.toFixed(3)}, 0.0)) * iPos.w * step(0.001, vFade);
+vProp = vec4(aProp.xyz, lampOn(aProp.w));
+vSway = position.y;
+vPWorld = transformed;`);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+varying vec4 vProp;
+varying vec3 vPWorld;
+varying float vSway;
+varying float vFade;
+varying vec3 vRight;
+varying vec3 vToCam;
+uniform sampler2D tShotN;
+uniform float uWet, uLamp;
+uniform vec3 uLeaf;
+${NOISE}
+#ifndef ATMO_SKY
+#define ATMO_SKY
+${SKY_GLSL}
+#endif`)
+        .replace('#include <map_fragment>', `{
+  vec4 pc = texture2D(map, vMapUv);
+  vec2 tx = fwidth(vMapUv) * 384.0;
+  float mip = max(0.0, log2(max(max(tx.x, tx.y), 1.0)));
+  diffuseColor.rgb = pc.rgb * pc.rgb / max(pc.a, 0.3);
+  diffuseColor.a = clamp(pc.a * (1.0 + mip * 0.3), 0.0, 1.0) * vFade;
+  float t = vProp.x;
+  diffuseColor.rgb *= mix(0.72, 1.22, t) * mix(vec3(1.0), vec3(1.15, 1.0, 0.7), ${hueShift.toFixed(3)} * (1.0 - t) * 3.0);
+  diffuseColor.rgb *= uLeaf * (0.55 + 0.45 * vSway) * (1.0 - 0.22 * uWet);
+}`)
+        .replace('#include <normal_fragment_maps>', `{
+  vec3 sn = texture2D(tShotN, vMapUv).xyz * 2.0 - 1.0;
+  vec3 wn = normalize(vRight * sn.x + vec3(0.0, sn.y + 0.25, 0.0) + vToCam * max(sn.z, 0.15));
+  normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
+}`)
+        .replace('#include <lights_physical_fragment>', MATTE)
+        .replace('#include <emissivemap_fragment>', LEAF_LIGHT.replace('leafDay', '0.8'));
     },
+    `impostor${hueShift}${from}${shot.half}${shot.height}`,
   );
 }
 
 // Depth material for alpha-tested foliage shadows that sway with the wind.
 function foliageDepth(cardTex) {
-  const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: cardTex, alphaTest: 0.45 });
+  const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: cardTex, alphaTest: 0.4, side: THREE.DoubleSide });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = ATMO.uTime;
     shader.uniforms.uWind = PROP_UNIFORMS.uWind;
@@ -352,7 +290,8 @@ float rockRough;
   // Lichen and dust on top faces.
   float top = smoothstep(0.55, 0.9, wn.y) * smoothstep(0.4, 0.7, vnoise(vPWorld.xz * 1.3));
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.85, 0.95, 0.6) + vec3(0.02, 0.025, 0.0), top * 0.6);
-  rockRough = c.a;
+  rockRough = mix(c.a, 0.3, uWet * 0.8);
+  diffuseColor.rgb *= 1.0 - 0.35 * uWet;
   vec2 gx = nx.xy * 2.0 - 1.0, gy = ny.xy * 2.0 - 1.0, gz = nz.xy * 2.0 - 1.0;
   rwN = normalize(wn + vec3(0.0, gx.y, gx.x) * sign(wn.x) * bw.x * 1.4 + vec3(gy.x, 0.0, gy.y) * sign(wn.y) * bw.y * 1.4 + vec3(gz.x, gz.y, 0.0) * sign(wn.z) * bw.z * 1.4);
   rockAo = nx.b * bw.x + ny.b * bw.y + nz.b * bw.z;
@@ -364,44 +303,6 @@ float rockRough;
         '#include <aomap_fragment>',
         `reflectedLight.indirectDiffuse *= rockAo;
 reflectedLight.indirectSpecular *= rockAo;`,
-      );
-  });
-}
-
-// Grandstand crowd: people drawn into the slanted strip on each step,
-// cut out with alpha so the concrete shows between them.
-function crowdMaterial() {
-  const m = withAtmosphere(new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0, alphaTest: 0.5, side: THREE.DoubleSide }));
-  return propPatch(m, 'crowd', (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vCrowdUv;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvCrowdUv = uv;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vCrowdUv;')
-      .replace(
-        '#include <map_fragment>',
-        `{
-  // u: metres along the stand, v: 0 at the step to 1 at head height.
-  float u = vCrowdUv.x;
-  float v = vCrowdUv.y;
-  float seat = floor(u / 0.55);
-  vec3 h = hash32(vec2(seat, vProp.x * 91.0));
-  float present = step(0.18, h.z);
-  float x = fract(u / 0.55) - 0.5;
-  // Little bounce when the race is on.
-  float bob = sin(uTime * (3.0 + h.x * 4.0) + h.y * 20.0) * 0.03 * step(0.6, h.x);
-  float vy = v - bob;
-  float body = step(abs(x), 0.2 - 0.04 * vy) * step(vy, 0.62);
-  float head = step(length(vec2(x * 1.2, vy - 0.76)), 0.13);
-  float arm = step(0.85, h.y) * step(abs(x - 0.18), 0.05) * step(0.5, vy) * step(vy, 0.98);
-  float a = present * max(max(body, head), arm);
-  vec3 shirt = hash32(vec2(seat * 1.7, 3.0 + vProp.x));
-  shirt = mix(vec3(dot(shirt, vec3(0.33))), shirt, 0.6);
-  shirt = shirt * shirt * 0.7 + 0.03;
-  vec3 skin = mix(vec3(0.38, 0.22, 0.14), vec3(0.75, 0.55, 0.42), h.y);
-  diffuseColor.rgb = head > 0.5 ? skin * skin : shirt;
-  diffuseColor.a = a;
-}`,
       );
   });
 }
@@ -431,7 +332,7 @@ function lampGlowMaterial() {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <emissivemap_fragment>',
       `#include <emissivemap_fragment>
-totalEmissiveRadiance += vec3(1.0, 0.72, 0.42) * (2.0 + uLampGlow * 60.0);`,
+totalEmissiveRadiance += vec3(1.0, 0.72, 0.42) * (0.3 + uLampGlow * 42.0);`,
     );
   });
 }
@@ -495,120 +396,27 @@ function cactusMaterial() {
   });
 }
 
+
+function agaveMaterial() {
+  const m = withAtmosphere(new THREE.MeshStandardMaterial({ roughness: 0.5, side: THREE.DoubleSide }));
+  return propPatch(m, 'agave', (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vCacUv;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvCacUv = uv;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vCacUv;')
+      .replace('#include <map_fragment>', `{
+  vec3 base = mix(vec3(0.1, 0.17, 0.11), vec3(0.2, 0.25, 0.13), vProp.x);
+  base *= 0.55 + 0.6 * vCacUv.y;
+  float e = abs(vCacUv.x - 0.5) * 2.0;
+  base = mix(base, vec3(0.42, 0.4, 0.18), smoothstep(0.72, 0.95, e) * 0.6);
+  base = mix(base, vec3(0.2, 0.08, 0.04), smoothstep(0.93, 1.0, vCacUv.y));
+  diffuseColor.rgb = base * (1.0 - 0.2 * uWet);
+}`);
+  });
+}
+
 // --------------------------------------------------------------- models --
-
-function pineParts(tex) {
-  const r = rng(7);
-  const parts = [];
-  const trunk = sway(cyl(0, -0.3, 7.6, 0, 0.24, 0.05, 10), 8.6);
-  parts.push([trunk, 0]);
-  const tiers = 13;
-  for (let t = 0; t < tiers; t++) {
-    const f = t / (tiers - 1);
-    const y = 1.3 + f * 7.2;
-    const reach = 2.1 * (1 - f) ** 0.9 + 0.35;
-    const n = Math.round(9 - f * 4);
-    for (let k = 0; k < n; k++) {
-      const a = (k / n) * Math.PI * 2 + t * 0.7 + r() * 0.4;
-      const dir = new THREE.Vector3(Math.cos(a), 0.12 - f * 0.1, Math.sin(a)).normalize();
-      const side = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
-      const base = new THREE.Vector3(0, y, 0);
-      const g = card(base, dir, side, reach * (0.85 + r() * 0.3), reach * 0.75 + 0.3, reach * 0.28, new THREE.Vector3(0, y - 0.5, 0));
-      // Branch spray cards point their long axis outward: map u along dir.
-      parts.push([sway(g, 8.6, 1.5), 1]);
-    }
-  }
-  // Leader at the top.
-  const top = card(new THREE.Vector3(0, 8.0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), 1.0, 0.5, 0, new THREE.Vector3(0, 8, 0), 1);
-  parts.push([sway(top, 8.6), 1]);
-  const top2 = card(new THREE.Vector3(0, 8.0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), 1.0, 0.5, 0, new THREE.Vector3(0, 8, 0), 1);
-  parts.push([sway(top2, 8.6), 1]);
-  void tex;
-  return parts;
-}
-
-function broadleafParts() {
-  const r = rng(11);
-  const parts = [];
-  // Trunk forking into three limbs.
-  const trunk = tube(
-    [new THREE.Vector3(0, -0.3, 0), new THREE.Vector3(0.05, 1.5, 0), new THREE.Vector3(0.1, 2.8, 0.05)],
-    [0.3, 0.24, 0.19],
-    10,
-    0.5,
-  );
-  parts.push([sway(trunk, 7), 0]);
-  const limbs = [
-    [1.4, 4.4, 0.6],
-    [-1.2, 4.6, -0.8],
-    [0.2, 5.6, -0.2],
-    [-0.3, 4.2, 1.1],
-  ];
-  for (const [x, y, z] of limbs) {
-    const g = tube([new THREE.Vector3(0.1, 2.7, 0.05), new THREE.Vector3(x * 0.5, (2.7 + y) * 0.5, z * 0.5), new THREE.Vector3(x, y, z)], [0.16, 0.11, 0.05], 7, 0.5);
-    parts.push([sway(g, 7), 0]);
-  }
-  // Leaf cards scattered over overlapping ellipsoid clusters.
-  const clusters = [
-    [0, 4.8, 0, 2.4, 1.9, 2.4],
-    [1.3, 4.1, 0.6, 1.6, 1.3, 1.6],
-    [-1.1, 4.3, -0.8, 1.7, 1.4, 1.6],
-    [0.2, 5.9, -0.3, 1.5, 1.2, 1.5],
-    [-0.4, 4.0, 1.2, 1.4, 1.1, 1.4],
-  ];
-  const centre = new THREE.Vector3(0, 4.6, 0);
-  for (const [cx, cy, cz, sx, sy, sz] of clusters) {
-    const n = Math.round(sx * sy * sz * 6.5);
-    for (let k = 0; k < n; k++) {
-      // Points biased to the cluster's surface.
-      const u = r() * 2 - 1;
-      const th = r() * Math.PI * 2;
-      const rad = 0.55 + 0.45 * Math.sqrt(r());
-      const s = Math.sqrt(1 - u * u);
-      const p = new THREE.Vector3(cx + sx * s * Math.cos(th) * rad, cy + sy * u * rad, cz + sz * s * Math.sin(th) * rad);
-      const out = p.clone().sub(new THREE.Vector3(cx, cy, cz)).normalize();
-      const dir = out.clone().add(new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(1.2)).normalize();
-      const side = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(r() - 0.5, 1, r() - 0.5)).normalize();
-      const size = 1.0 + r() * 0.5;
-      const g = card(p.clone().addScaledVector(dir, -size * 0.5), dir, side, size, size, 0.05, centre, 1);
-      parts.push([sway(g, 7, 1.5), 1]);
-    }
-  }
-  return parts;
-}
-
-function palmParts() {
-  const parts = [];
-  const pts = [];
-  const radii = [];
-  const lean = 0.1;
-  for (let k = 0; k <= 16; k++) {
-    const y = (k / 16) * 8.1;
-    pts.push(new THREE.Vector3(lean * y * y * 0.12, y, 0));
-    // Ringed trunk: slight bulge per segment.
-    radii.push((0.2 - k * 0.0045) * (k % 2 === 0 ? 1.06 : 0.97));
-  }
-  parts.push([sway(tube(pts, radii, 10, 1.2), 8.5), 0]);
-  const top = pts[pts.length - 1];
-  const fronds = 11;
-  for (let k = 0; k < fronds; k++) {
-    const a = (k / fronds) * Math.PI * 2 + (k % 2) * 0.2;
-    const lift = k % 3 === 0 ? 0.55 : k % 3 === 1 ? 0.15 : -0.1;
-    const dir = new THREE.Vector3(Math.cos(a), lift, Math.sin(a)).normalize();
-    const side = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
-    const len = 3.6 + (k % 4) * 0.25;
-    const g = card(top.clone(), dir, side, len, 1.1, 1.6 + (0.6 - lift) * 1.4, top.clone().add(new THREE.Vector3(0, -1, 0)), 6);
-    parts.push([sway(g, 8.5, 1.2), 1]);
-  }
-  // Coconuts.
-  for (let k = 0; k < 4; k++) {
-    const a = k * 1.7;
-    const s = new THREE.SphereGeometry(0.13, 8, 6);
-    s.translate(top.x + Math.cos(a) * 0.22, top.y - 0.25, top.z + Math.sin(a) * 0.22);
-    parts.push([sway(s, 8.5), 0]);
-  }
-  return parts;
-}
 
 function ribbed(x, y0, y1, z, r0, r1, ribs = 14, seg = 28, rows = 8, cap = true) {
   const pos = [];
@@ -655,8 +463,8 @@ function cactusParts() {
   return parts.map(([g, m]) => [sway(g, 40), m]);
 }
 
-function rockGeometry() {
-  const g = new THREE.IcosahedronGeometry(1, 4);
+function rockGeometry(detail = 4) {
+  const g = new THREE.IcosahedronGeometry(1, detail);
   const p = g.attributes.position;
   const v = new THREE.Vector3();
   const n3 = (x, y, z) => {
@@ -704,44 +512,6 @@ function lampParts() {
   glass.rotateX(Math.PI / 2);
   glass.translate(0, 8.25, 2.42);
   parts.push([glass, 1]);
-  return parts;
-}
-
-function grandstandParts(tint) {
-  const half = 16;
-  const parts = [];
-  for (let k = 0; k < 5; k++) {
-    const z = k * 1.6;
-    const y = k * 0.9;
-    parts.push([box(0, y * 0.5 + 0.25, z, half, y * 0.5 + 0.25, 0.8), 0]);
-    // Bench seat on each step.
-    parts.push([box(0, y + 0.55, z + 0.2, half, 0.04, 0.22), 2]);
-    // Crowd strip.
-    const q = new THREE.BufferGeometry();
-    const p0 = [-half, y + 0.5, z - 0.15];
-    const p1 = [half, y + 0.5, z - 0.15];
-    const p2 = [half, y + 1.75, z + 0.05];
-    const p3 = [-half, y + 1.75, z + 0.05];
-    q.setAttribute('position', new THREE.Float32BufferAttribute([...p0, ...p1, ...p2, ...p3], 3));
-    q.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0.3, -1, 0, 0.3, -1, 0, 0.3, -1, 0, 0.3, -1], 3));
-    q.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 32, 0, 32, 1, 0, 1], 2));
-    q.setIndex([0, 2, 1, 0, 3, 2]);
-    parts.push([q, 3]);
-  }
-  parts.push([box(0, 4.8, 7.6, half, 4.8, 0.3), 0]);
-  // Side walls.
-  for (const x of [-half - 0.2, half + 0.2]) parts.push([box(x, 2.5, 3.6, 0.2, 2.5, 4.2), 0]);
-  for (const x of [-half + 0.5, -half / 2, 0, half / 2, half - 0.5]) {
-    parts.push([beam(new THREE.Vector3(x, 0, 8.0), new THREE.Vector3(x, 9.2, 8.0), 0.15), 1]);
-    // Cantilever braces.
-    parts.push([beam(new THREE.Vector3(x, 9.2, 8.0), new THREE.Vector3(x, 9.3, -1.0), 0.08), 1]);
-  }
-  parts.push([box(0, 9.35, 3.5, half + 0.5, 0.1, 4.8), 1]);
-  // Sponsor boards along the front.
-  for (let k = 0; k < 4; k++) {
-    const x0 = -half + k * 8;
-    parts.push([box(x0 + 4, 0.7, -1.0, 3.8, 0.5, 0.04), 4 + ((k + Math.floor(tint * 4)) % 4)]);
-  }
   return parts;
 }
 
@@ -799,147 +569,345 @@ function marshalParts() {
   return parts;
 }
 
-// ---------------------------------------------------------------- build --
+// ---------------------------------------------------------------- grass --
 
-export function buildProps(data, tex, theme) {
-  const group = new THREE.Group();
-  group.name = 'props';
-  const P = data.props;
-  const count = P.length / PROP_STRIDE;
-  const byKind = new Map();
-  for (let i = 0; i < count; i++) {
-    const k = P[i * PROP_STRIDE];
-    if (!byKind.has(k)) byKind.set(k, []);
-    byKind.get(k).push(i);
+const TUFT_FAR = 72;
+const TUFT_CHUNK = 420; // clumps per chunk, about nine metres of road
+
+function grassMaterial(theme) {
+  const m = withAtmosphere(new THREE.MeshStandardMaterial({ roughness: 0.7, metalness: 0, side: THREE.DoubleSide }));
+  const c = (i) => `vec3(${theme[i].toFixed(4)}, ${theme[i + 1].toFixed(4)}, ${theme[i + 2].toFixed(4)})`;
+  // Share of straw among the green: most of it in the canyon.
+  const straw = theme[T.LANDFORM] === 2 ? 0.95 : theme[T.LANDFORM] === 0 ? 0.42 : 0.12;
+  return patch(
+    m,
+    (shader) => {
+      Object.assign(shader.uniforms, PROP_UNIFORMS, WORLD_UNIFORMS);
+      shader.uniforms.uTime = ATMO.uTime;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>
+attribute vec3 iAt;
+attribute vec2 iLook; // scale, tint
+attribute float aSway;
+uniform float uTime, uWind;
+varying vec3 vBlade; // shade, height, tint
+varying vec3 vGWorld;`)
+        .replace('#include <begin_vertex>', `
+float yaw = iLook.y * 43.0;
+float cs = cos(yaw), sn = sin(yaw);
+float dist = distance(iAt.xz, cameraPosition.xz);
+// Blades sink into the ground with distance, and widen so that they stay
+// about a pixel across instead of breaking up.
+float keep = 1.0 - smoothstep(${(TUFT_FAR * 0.55).toFixed(1)}, ${TUFT_FAR.toFixed(1)}, dist);
+float wide = 1.0 + dist * 0.055;
+vec3 p = position;
+vec3 transformed = vec3(cs * p.x - sn * p.z, p.y, sn * p.x + cs * p.z);
+transformed.xz *= iLook.x * mix(1.0, 1.35, clamp(dist / 40.0, 0.0, 1.0));
+transformed.xz += normalize(vec2(cs, sn)) * (fract(uv.x * 91.0) - 0.5) * 0.012 * wide * (1.0 - aSway);
+transformed.y *= iLook.x * keep;
+float gust = sin(uTime * 1.7 + iAt.x * 0.21 + iAt.z * 0.17) * 0.6 + sin(uTime * 3.9 + iAt.x * 0.9) * 0.25;
+transformed.xz += vec2(0.8, 0.6) * gust * aSway * aSway * 0.07 * uWind * iLook.x;
+transformed += iAt;
+vBlade = vec3(uv.x, aSway, iLook.y);
+vGWorld = transformed;`);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+varying vec3 vBlade;
+varying vec3 vGWorld;
+uniform float uWet;
+${NOISE}
+#ifndef ATMO_SKY
+#define ATMO_SKY
+${SKY_GLSL}
+#endif`)
+        .replace('#include <map_fragment>', `{
+  vec3 green = ${c(T.GRASS)};
+  vec3 straw = ${c(T.GRASS_DRY)};
+  float patch_ = fbm3(vGWorld.xz * 0.05);
+  float dry = step(1.0 - ${straw.toFixed(2)} * (0.4 + 1.2 * patch_), fract(vBlade.x * 3.7 + vBlade.z * 5.0));
+  vec3 g = mix(green * vec3(1.0, 1.15, 0.9), straw * 1.15, dry);
+  g *= 0.75 + 0.6 * vBlade.x;
+  g *= mix(0.38, 1.25, vBlade.y); // dark at the root
+  diffuseColor.rgb = g * (1.0 - 0.25 * uWet);
+}`)
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.72, 0.35, uWet);')
+        .replace('#include <lights_physical_fragment>', MATTE)
+        // Lit as the ground is, whichever side of the blade shows.
+        .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal; float faceDirection = 1.0;')
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+{
+  vec3 vdir = normalize(vGWorld - cameraPosition);
+  totalEmissiveRadiance += diffuseColor.rgb * uSunColor * pow(max(dot(vdir, uSunDir), 0.0), 3.0) * 0.3 * vBlade.y;
+}`);
+    },
+    `grass${theme[T.LANDFORM]}`,
+  );
+}
+
+// Verge grass in chunks along the lap; only the chunks near the camera draw.
+class Grass {
+  constructor(tufts, theme) {
+    this.group = new THREE.Group();
+    this.group.name = 'grass';
+    this.chunks = [];
+    const n = tufts.length / TUFT_STRIDE;
+    const base = flora.tuftGeometry();
+    const material = grassMaterial(theme);
+    for (let i0 = 0; i0 < n; i0 += TUFT_CHUNK) {
+      const count = Math.min(TUFT_CHUNK, n - i0);
+      const at = new Float32Array(count * 3);
+      const look = new Float32Array(count * 2);
+      const c = new THREE.Vector3();
+      for (let i = 0; i < count; i++) {
+        const o = (i0 + i) * TUFT_STRIDE;
+        at.set([tufts[o], tufts[o + 1], tufts[o + 2]], i * 3);
+        look.set([tufts[o + 3], tufts[o + 4]], i * 2);
+        c.add(new THREE.Vector3(tufts[o], tufts[o + 1], tufts[o + 2]));
+      }
+      const g = new THREE.InstancedBufferGeometry();
+      g.index = base.index;
+      for (const [k, a] of Object.entries(base.attributes)) g.setAttribute(k, a);
+      g.setAttribute('iAt', new THREE.InstancedBufferAttribute(at, 3));
+      g.setAttribute('iLook', new THREE.InstancedBufferAttribute(look, 2));
+      g.instanceCount = count;
+      c.divideScalar(count);
+      g.boundingSphere = new THREE.Sphere(c, 34);
+      const m = new THREE.Mesh(g, material);
+      m.receiveShadow = true;
+      m.castShadow = false;
+      m.visible = false;
+      this.group.add(m);
+      this.chunks.push(m);
+    }
   }
 
-  const bark = packed(withAtmosphere(new THREE.MeshStandardMaterial({ roughness: 1 })), {
-    color: tex.bark.color,
-    normal: tex.bark.normal,
-    scale: new THREE.Vector2(1, 0.5),
-  });
-  const palmBark = packed(withAtmosphere(new THREE.MeshStandardMaterial({ roughness: 1, color: 0xc8b49a })), {
-    color: tex.bark.color,
-    normal: tex.bark.normal,
-    scale: new THREE.Vector2(2, 1.5),
-  });
+  update(pos) {
+    for (const m of this.chunks) m.visible = m.geometry.boundingSphere.center.distanceToSquared(pos) < (TUFT_FAR + 20) ** 2;
+  }
+}
+
+// ---------------------------------------------------------------- wires --
+
+// Sagging cables between neighbouring poles of one run.
+function wires(poles) {
+  const pos = [];
+  const m = new THREE.Matrix4();
+  const at = (p, w) => {
+    m.makeRotationY(-p.yaw).setPosition(p.x, p.y, p.z);
+    return new THREE.Vector3(...w).applyMatrix4(m);
+  };
+  for (let i = 1; i < poles.length; i++) {
+    const [a, b] = [poles[i - 1], poles[i]];
+    if (a.run !== b.run) continue;
+    for (const w of built.POLE_WIRES) {
+      const [p, q] = [at(a, w), at(b, w)];
+      let prev = p;
+      for (let k = 1; k <= 7; k++) {
+        const t = k / 7;
+        const c = p.clone().lerp(q, t);
+        c.y -= 4 * t * (1 - t) * 1.1;
+        pos.push(prev.x, prev.y, prev.z, c.x, c.y, c.z);
+        prev = c;
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x15161a, transparent: true, opacity: 0.55, fog: false }));
+}
+
+// ---------------------------------------------------------------- build --
+
+// Light a street lamp throws on something standing at (x, z); the ground's
+// own version is lampLight() in world.js.
+function lampField(lamps) {
+  const cells = new Map();
+  for (const l of lamps) {
+    const k = `${Math.floor(l[0] / 40)},${Math.floor(l[1] / 40)}`;
+    if (!cells.has(k)) cells.set(k, []);
+    cells.get(k).push(l);
+  }
+  return (x, z) => {
+    let e = 0;
+    const cx = Math.floor(x / 40);
+    const cz = Math.floor(z / 40);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const [lx, lz] of cells.get(`${cx + i},${cz + j}`) || []) {
+      const r2 = (x - lx) ** 2 + (z - lz) ** 2 + 45;
+      e += 900 / (r2 * Math.sqrt(r2));
+    }
+    return Math.min(e, 2.5);
+  };
+}
+
+// Models and textures that do not depend on the circuit, made once.
+export class PropLibrary {
+  constructor(renderer, tex, quality) {
+    this.renderer = renderer;
+    this.tex = tex;
+    this.quality = quality;
+    this.trees = new Map();
+    this.signs = paintSigns();
+    this.quad = impostorQuad();
+    this.kit = built.kitMaterial(this.signs, PROP_UNIFORMS, { ...WORLD_UNIFORMS, uTime: ATMO.uTime }, `${NOISE}\n#ifndef ATMO_SKY\n#define ATMO_SKY\n${SKY_GLSL}\n#endif`);
+    this.bark = packed(withAtmosphere(new THREE.MeshStandardMaterial({ roughness: 1 })), { color: tex.bark.color, normal: tex.bark.normal, scale: new THREE.Vector2(1, 0.5) });
+    this.palmBark = packed(withAtmosphere(new THREE.MeshStandardMaterial({ roughness: 1, color: 0xc8b49a })), { color: tex.bark.color, normal: tex.bark.normal, scale: new THREE.Vector2(2, 1.5) });
+    this.wind = windDepth();
+  }
+
+  // Near and far versions of a plant, built the first time it is needed.
+  tree(kind) {
+    if (this.trees.has(kind)) return this.trees.get(kind);
+    const cards = this.tex.cards;
+    const def = {
+      [PROP.PINE]: { parts: () => flora.spruce(), card: 'pine', half: 2.9, height: 9.8, hue: 0.05 },
+      [PROP.BROADLEAF]: { parts: () => flora.broadleaf(), card: 'broadleaf', half: 4.2, height: 8.2, hue: 0.15 },
+      [PROP.PALM]: { parts: () => flora.palm(), card: 'palm', half: 4.6, height: 10.6, hue: 0.1, bark: this.palmBark },
+      [PROP.CYPRESS]: { parts: () => flora.cypress(), card: 'cypress', half: 1.6, height: 10.8, hue: 0.05 },
+      [PROP.STONE_PINE]: { parts: () => flora.stonePine(), card: 'tuft', half: 4.6, height: 9.6, hue: 0.1 },
+      [PROP.BUSH]: { parts: () => flora.bush(), card: 'broadleaf', half: 1.5, height: 1.6, hue: 0.2, bloom: ['0.55, 0.06, 0.22', '0.75, 0.42, 0.05'], near: 55 },
+      [PROP.CACTUS]: { parts: () => cactusParts(), mats: [cactusMaterial()], half: 1.7, height: 5.6, hue: 0.05 },
+    }[kind];
+    const geometry = build(def.parts());
+    const near = def.near || TREE_NEAR;
+    const only = geometry.groups.map((g) => g.materialIndex);
+    const albedo = def.mats
+      ? [albedoMaterial({ color: 0x2f4a22 })]
+      : [albedoMaterial({ color: kind === PROP.PALM ? 0x6b5a48 : 0x4a3a2c }), albedoMaterial({ map: cards[def.card] })];
+    const shot = bakeImpostor(this.renderer, geometry, albedo, def.half, def.height, kind === PROP.BUSH ? 192 : 384);
+    void only;
+    const spec = {
+      geometry,
+      near,
+      materials: def.mats || [def.bark || this.bark, foliageMaterial(cards[def.card], { hueShift: def.hue, bloom: def.bloom, fade: near })],
+      depth: def.mats ? this.wind : foliageDepth(cards[def.card]),
+      far: { geometry: this.quad, material: impostorMaterial(shot, { hueShift: def.hue, from: near }) },
+    };
+    this.trees.set(kind, spec);
+    return spec;
+  }
+}
+
+export function buildProps(data, library, theme) {
+  const group = new THREE.Group();
+  group.name = 'props';
+  const land = theme[T.LANDFORM];
+  PROP_UNIFORMS.uLeaf.value.set(...LEAF[land]);
+  const P = data.props;
+  const count = P.length / PROP_STRIDE;
+  const lamps = [];
+  const floods = [];
+  const poles = [];
+  for (let i = 0; i < count; i++) {
+    const o = i * PROP_STRIDE;
+    if (P[o] === PROP.LAMP) lamps.push([P[o + 1], P[o + 3]]);
+    if (P[o] === PROP.GANTRY) floods.push(...floodlights(P, o));
+    if (P[o] === PROP.POLE) poles.push({ x: P[o + 1], y: P[o + 2], z: P[o + 3], yaw: P[o + 4], run: P[o + 5] });
+  }
+  // Street lamps and the straight's floodlights, in one number.
+  const lampE = lampField(lamps);
+  const floodE = lampField(floods);
+  const lampAt = (x, z) => 0.5 + lampE(x, z) + 10 * Math.round(Math.min(floodE(x, z) * 5, 1.4) * 20);
+  // Instances by model; some kinds come in several shapes, chosen by tint.
+  const variants = { [PROP.HOUSE]: 3, [PROP.SHOP]: 4 };
+  const buckets = new Map();
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < count; i++) {
+    const o = i * PROP_STRIDE;
+    const kind = P[o];
+    const nv = variants[kind] || 1;
+    const v = nv > 1 ? Math.floor(((P[o + 6] * 7.31) % 1) * nv) : 0;
+    const key = `${kind}:${v}`;
+    if (!buckets.has(key)) buckets.set(key, { kind, v, items: [], first: o });
+    // A few kinds use the scale slot for something else.
+    const s = kind === PROP.GANTRY || kind === PROP.ARCH || kind === PROP.POLE ? 1 : P[o + 5];
+    const matrix = new THREE.Matrix4().compose(new THREE.Vector3(P[o + 1], P[o + 2], P[o + 3]), q.setFromAxisAngle(up, -P[o + 4]), new THREE.Vector3(s, s, s));
+    buckets.get(key).items.push({ matrix, prop: [P[o + 6], P[o + 7], s, lampAt(P[o + 1], P[o + 3])], hw: P[o + 5] });
+  }
+
   const painted = withAtmosphere(new THREE.MeshStandardMaterial({ color: 0x2c2e32, roughness: 0.45, metalness: 0.7 }));
-  const concrete = packed(withAtmosphere(new THREE.MeshStandardMaterial({ color: 0xb9b4ad, roughness: 1 })), {
-    color: tex.concrete.color,
-    normal: tex.concrete.normal,
-    scale: 0.4,
-  });
-  const roof = withAtmosphere(new THREE.MeshStandardMaterial({ color: 0xc9ccd2, roughness: 0.35, metalness: 0.85 }));
-  const seat = withAtmosphere(new THREE.MeshStandardMaterial({ color: 0x1d4f9a, roughness: 0.5 }));
-  const sponsor = [0xe0231a, 0x0d40c8, 0xf2bf0d, 0x199950].map((c) =>
-    withAtmosphere(new THREE.MeshStandardMaterial({ color: c, roughness: 0.4, emissive: c, emissiveIntensity: 0.6 })),
-  );
   const orange = withAtmosphere(new THREE.MeshStandardMaterial({ color: 0xff5a05, roughness: 0.6 }));
   const white = withAtmosphere(new THREE.MeshStandardMaterial({ color: 0xdedbd3, roughness: 0.7 }));
   const steel = withAtmosphere(new THREE.MeshStandardMaterial({ color: 0x9a9da3, roughness: 0.3, metalness: 1 }));
-
-  const windD = windDepth();
-  const specs = {
-    [PROP.PINE]: { parts: pineParts(), mats: [bark, foliageMaterial(tex.cards.pine, { hueShift: 0.05 })], depth: foliageDepth(tex.cards.pine) },
-    [PROP.BROADLEAF]: { parts: broadleafParts(), mats: [bark, foliageMaterial(tex.cards.broadleaf, { hueShift: 0.15 })], depth: foliageDepth(tex.cards.broadleaf) },
-    [PROP.PALM]: { parts: palmParts(), mats: [palmBark, foliageMaterial(tex.cards.palm, { hueShift: 0.1 })], depth: foliageDepth(tex.cards.palm) },
-    [PROP.CACTUS]: { parts: cactusParts(), mats: [cactusMaterial()], depth: windD },
-    [PROP.ROCK]: { parts: rockGeometry(), mats: [rockMaterial()] },
-    [PROP.LAMP]: { parts: lampParts(), mats: [painted, lampGlowMaterial()] },
-    [PROP.MARSHAL]: { parts: marshalParts(), mats: [white, orange, steel, flagMaterial()], depth: windD },
+  const kit = library.kit;
+  const low = library.quality < 2;
+  // Draw distances: big things to the horizon, small ones while they matter.
+  const kits = {
+    [PROP.BOARD]: [built.board, 320],
+    [PROP.CHEVRON]: [built.chevron, 380],
+    [PROP.DISTANCE]: [built.brakeBoard, 300],
+    [PROP.BILLBOARD]: [built.hoarding, 700],
+    [PROP.HOUSE]: [(b) => built.house(land, b.v), 900],
+    [PROP.SHOP]: [(b) => built.shop(b.v), 900],
+    [PROP.POLE]: [built.pole, 420],
+    [PROP.CROWD]: [built.people, 240],
+    [PROP.TYRES]: [built.tyreStacks, 200],
+    [PROP.MARKER]: [built.marker, 170],
+    [PROP.FENCE]: [built.catchFence, 260],
+    [PROP.RAIL]: [built.railFence, 170],
+    [PROP.LANDMARK]: [() => built.landmark(land), 5000],
+    [PROP.BOAT]: [built.boat, 2500],
+    [PROP.GRANDSTAND]: [built.grandstand, 1200],
   };
-  for (const [k, list] of byKind) {
-    let spec = specs[k];
-    if (k === PROP.GRANDSTAND) {
-      // Each grandstand gets its own sponsor order from its tint.
-      spec = { parts: grandstandParts(P[list[0] * PROP_STRIDE + 6]), mats: [concrete, roof, seat, crowdMaterial(), ...sponsor] };
-    } else if (k === PROP.GANTRY) {
-      spec = {
-        parts: gantryParts(P[list[0] * PROP_STRIDE + 5]),
-        mats: [painted, checkerMaterial(), withAtmosphere(new THREE.MeshStandardMaterial({ color: 0x080808, roughness: 0.4 })), startLightMaterial()],
-      };
-    }
-    if (!spec) continue;
-    const geom = build(spec.parts);
-    const mesh = new THREE.InstancedMesh(geom, spec.mats, list.length);
-    const aProp = new Float32Array(list.length * 3);
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const s = new THREE.Vector3();
-    const pos = new THREE.Vector3();
-    const yAxis = new THREE.Vector3(0, 1, 0);
-    list.forEach((pi, j) => {
-      const o = pi * PROP_STRIDE;
-      pos.set(P[o + 1], P[o + 2], P[o + 3]);
-      q.setFromAxisAngle(yAxis, -P[o + 4]);
-      const sc = k === PROP.GANTRY ? 1 : P[o + 5];
-      s.setScalar(sc);
-      m.compose(pos, q, s);
-      mesh.setMatrixAt(j, m);
-      aProp[j * 3] = P[o + 6];
-      aProp[j * 3 + 1] = P[o + 7];
-      aProp[j * 3 + 2] = sc;
-    });
-    geom.setAttribute('aProp', new THREE.InstancedBufferAttribute(aProp, 3));
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.computeBoundingSphere();
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    if (spec.depth) mesh.customDepthMaterial = spec.depth;
-    mesh.name = `props-${k}`;
-    group.add(mesh);
-  }
-  // Large instanced meshes span the whole map: split them into spatial
-  // clusters so frustum culling can skip what is behind the camera.
-  return splitClusters(group);
-}
-
-// Splits each instanced mesh into ~180 m cells.
-function splitClusters(group, cell = 180) {
-  const out = new THREE.Group();
-  out.name = group.name;
-  const m = new THREE.Matrix4();
-  const p = new THREE.Vector3();
-  for (const mesh of group.children) {
-    const n = mesh.count;
-    if (n < 64) {
-      out.add(mesh);
-      continue;
-    }
-    const cells = new Map();
-    for (let i = 0; i < n; i++) {
-      mesh.getMatrixAt(i, m);
-      p.setFromMatrixPosition(m);
-      const key = `${Math.floor(p.x / cell)},${Math.floor(p.z / cell)}`;
-      if (!cells.has(key)) cells.set(key, []);
-      cells.get(key).push(i);
-    }
-    const src = mesh.geometry.getAttribute('aProp');
-    for (const list of cells.values()) {
-      const g = mesh.geometry.clone();
-      const a = new Float32Array(list.length * 3);
-      const part = new THREE.InstancedMesh(g, mesh.material, list.length);
-      list.forEach((i, j) => {
-        mesh.getMatrixAt(i, m);
-        part.setMatrixAt(j, m);
-        a[j * 3] = src.getX(i);
-        a[j * 3 + 1] = src.getY(i);
-        a[j * 3 + 2] = src.getZ(i);
+  const fields = [];
+  const add = (spec) => {
+    const f = new Field(spec);
+    fields.push(f);
+    group.add(f.group);
+  };
+  for (const b of buckets.values()) {
+    const { kind, items } = b;
+    const name = `props-${kind}`;
+    if (kinds.TREES.has(kind)) {
+      add({ ...library.tree(kind), geometry: library.tree(kind).geometry.clone(), items, name });
+    } else if (kind === PROP.ROCK) {
+      const big = items.filter((it) => it.prop[2] > 1.4);
+      const small = items.filter((it) => it.prop[2] <= 1.4);
+      if (big.length) add({ geometry: build(rockGeometry(low ? 2 : 3)), materials: [rockMaterial()], items: big, near: 420, name });
+      if (small.length) add({ geometry: build(rockGeometry(2)), materials: [rockMaterial()], items: small, near: 160, name });
+    } else if (kind === PROP.AGAVE) {
+      add({ geometry: build(flora.agave()), materials: [agaveMaterial()], items, near: 75, name });
+    } else if (kind === PROP.LAMP) {
+      add({ geometry: build(lampParts()), materials: [painted, lampGlowMaterial()], items, near: 900, name });
+    } else if (kind === PROP.MARSHAL) {
+      add({ geometry: build(marshalParts()), materials: [white, orange, steel, flagMaterial()], depth: library.wind, items, near: 500, name });
+    } else if (kind === PROP.GANTRY) {
+      add({
+        geometry: build(gantryParts(items[0].hw)),
+        materials: [painted, checkerMaterial(), withAtmosphere(new THREE.MeshStandardMaterial({ color: 0x080808, roughness: 0.4 })), startLightMaterial()],
+        items,
+        near: 900,
+        behind: 60,
+        name,
       });
-      g.setAttribute('aProp', new THREE.InstancedBufferAttribute(a, 3));
-      part.instanceMatrix.needsUpdate = true;
-      part.computeBoundingSphere();
-      part.castShadow = mesh.castShadow;
-      part.receiveShadow = mesh.receiveShadow;
-      part.customDepthMaterial = mesh.customDepthMaterial;
-      part.name = mesh.name;
-      out.add(part);
+    } else if (kind === PROP.ARCH) {
+      // Built to the road's width where each one stands.
+      for (const it of items) add({ geometry: built.arch(it.hw), materials: kit, items: [it], near: 900, behind: 60, name });
+    } else if (kits[kind]) {
+      const [make, near] = kits[kind];
+      const small = near < 330;
+      add({ geometry: make(b), materials: kit, items, near: low && small ? near * 0.6 : near, behind: small ? 18 : 45, cast: kind !== PROP.MARKER && kind !== PROP.BOAT, name });
     }
-    mesh.geometry.dispose();
   }
-  return out;
+  if (poles.length > 1) group.add(wires(poles));
+  const grass = new Grass(data.tufts, theme);
+  group.add(grass.group);
+  const dir = new THREE.Vector3();
+  return {
+    group,
+    fields,
+    grass,
+    update(camera) {
+      camera.getWorldDirection(dir);
+      dir.y = 0;
+      dir.normalize();
+      for (const f of fields) f.update(camera.position, dir);
+      grass.update(camera.position);
+    },
+    dispose() {
+      group.traverse((o) => o.geometry && o.geometry.dispose());
+    },
+  };
 }
 
-export function setPropTheme(theme) {
-  void theme[T.LAMPS];
-}
+const kinds = { TREES: new Set([PROP.PINE, PROP.BROADLEAF, PROP.PALM, PROP.CACTUS, PROP.CYPRESS, PROP.STONE_PINE, PROP.BUSH]) };

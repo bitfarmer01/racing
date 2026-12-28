@@ -44,13 +44,13 @@
 
     /* Menu */
     #menu { z-index: 20; display: flex; flex-direction: column; justify-content: space-between;
-      background: linear-gradient(90deg, rgba(7, 8, 11, 0.82) 0%, rgba(7, 8, 11, 0.35) 45%, rgba(7, 8, 11, 0) 70%); padding: 6vh 5vw; }
+      background: linear-gradient(90deg, rgba(7, 8, 11, 0.82) 0%, rgba(7, 8, 11, 0.35) 45%, rgba(7, 8, 11, 0) 70%); padding: 5vh 5vw 3vh; overflow-y: auto; scrollbar-width: none; }
     .brand { font-weight: 900; font-style: italic; letter-spacing: -0.02em; font-size: clamp(48px, 8vw, 104px); line-height: 0.9; margin: 0;
       text-shadow: 5px 5px 0 var(--ink), 0 6px 40px rgba(0, 0, 0, 0.5); }
     .brand span { color: var(--hot); }
     .tag { color: var(--dim); margin: 14px 0 0; font-size: 15px; letter-spacing: 0.06em; text-transform: uppercase; }
-    .tracks { display: flex; flex-direction: column; gap: 10px; width: min(440px, 90vw); margin-top: 4vh; }
-    .track { text-align: left; background: var(--glass); border: 1px solid var(--line); color: var(--paper); border-radius: 12px; padding: 14px 16px;
+    .tracks { display: flex; flex-direction: column; gap: 10px; width: min(440px, 90vw); margin-top: 2.5vh; }
+    .track { text-align: left; background: var(--glass); border: 1px solid var(--line); color: var(--paper); border-radius: 12px; padding: 11px 16px;
       cursor: pointer; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); transition: transform 0.15s, border-color 0.15s, background 0.15s; font: inherit; }
     .track:hover { transform: translateX(4px); border-color: rgba(255, 255, 255, 0.3); }
     .track.sel { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.16); box-shadow: inset 4px 0 0 var(--accent), 4px 4px 0 var(--ink); }
@@ -88,6 +88,11 @@
     .level b { display: block; font-weight: 800; font-size: 14px; letter-spacing: 0.06em; text-transform: uppercase; }
     .level small { display: block; color: var(--dim); font-size: 11px; margin-top: 3px; line-height: 1.35; }
     .level.sel { border-color: var(--hot); background: rgba(255, 77, 46, 0.14); box-shadow: inset 0 -3px 0 var(--hot); }
+    .levels.sky { margin-top: 8px; }
+    .levels.sky .level { padding: 8px 6px; text-align: center; }
+    .levels.sky .level b { font-size: 12px; letter-spacing: 0.04em; white-space: nowrap; }
+    .levels.sky .level small { display: none; }
+    .levels.sky .level.sel { border-color: var(--boost); background: rgba(72, 200, 255, 0.12); box-shadow: inset 0 -3px 0 var(--boost); }
     .garage { width: min(440px, 90vw); margin-top: 14px; }
     .garage .cash { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; color: var(--dim); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
     .garage .cash b { color: var(--gold); font-size: 20px; letter-spacing: 0; }
@@ -151,6 +156,15 @@
     tr.me td { color: var(--gold); font-weight: 800; }
     .card .actions { justify-content: center; }
 
+    /* Short windows: keep the Race button on screen. */
+    @media (max-height: 860px) {
+      #menu { padding-top: 3vh; }
+      .brand { font-size: 64px; }
+      .tag { margin-top: 8px; }
+      .tracks { gap: 7px; }
+      .track:not(.sel) .b { display: none; }
+      .actions { margin-top: 14px; }
+    }
     @media (max-width: 720px) {
       #map { width: 130px; height: 130px; }
       #dash { width: 200px; }
@@ -176,6 +190,7 @@
       <p class="tag">Eight riders · three tracks · no rules</p>
       <div class="tracks" id="tracks"></div>
       <div class="levels" id="levels" role="radiogroup" aria-label="Difficulty"></div>
+      <div class="levels sky" id="sky" role="radiogroup" aria-label="Conditions"></div>
       <div class="garage">
         <div class="cash">Garage <span>Upgrades are free</span></div>
         <div class="ups" id="ups"></div>

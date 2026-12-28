@@ -125,6 +125,124 @@ class MotionEffect extends Effect {
   }
 }
 
+// Wet asphalt mirrors the scene: a short march through the depth buffer
+// from every pixel the road marked as wet (alpha above one), smeared
+// upright the way rough water smears a lamp.
+const MIRROR = /* glsl */ `
+uniform mat4 uInvProj;
+uniform mat4 uProj;
+uniform mat4 uCamWorld;
+uniform float uTime;
+uniform float uStrength;
+
+vec3 viewAt(vec2 uv, float d) {
+  vec4 v = uInvProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+  return v.xyz / v.w;
+}
+
+void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth, out vec4 outputColor) {
+  float wet = inputColor.a - 1.0;
+  outputColor = vec4(inputColor.rgb, 1.0);
+  if (wet < 0.03 || depth >= 1.0) return;
+  vec3 P = viewAt(uv, depth);
+  float dist = length(P);
+  if (dist > 260.0) return;
+  // The road's own slope from its neighbours, taking the side that lies on
+  // the same surface; straight up far away, where depth is too coarse.
+  vec3 xr = viewAt(uv + vec2(texelSize.x * 2.0, 0.0), readDepth(uv + vec2(texelSize.x * 2.0, 0.0))) - P;
+  vec3 xl = P - viewAt(uv - vec2(texelSize.x * 2.0, 0.0), readDepth(uv - vec2(texelSize.x * 2.0, 0.0)));
+  vec3 yu = viewAt(uv + vec2(0.0, texelSize.y * 2.0), readDepth(uv + vec2(0.0, texelSize.y * 2.0))) - P;
+  vec3 yd = P - viewAt(uv - vec2(0.0, texelSize.y * 2.0), readDepth(uv - vec2(0.0, texelSize.y * 2.0)));
+  vec3 dx = abs(xr.z) < abs(xl.z) ? xr : xl;
+  vec3 dy = abs(yu.z) < abs(yd.z) ? yu : yd;
+  vec3 up = (vec4(0.0, 1.0, 0.0, 0.0) * uCamWorld).xyz;
+  vec3 N = normalize(cross(dx, dy));
+  if (dot(N, up) < 0.94) N = up;
+  N = normalize(mix(N, up, smoothstep(20.0, 60.0, dist)));
+  // Water is never quite still.
+  vec3 w = (uCamWorld * vec4(P, 1.0)).xyz;
+  vec2 r = sin(w.xz * vec2(7.1, 8.3) + uTime * vec2(2.3, -1.9)) + sin(w.zx * vec2(17.0, 13.7) - uTime * 3.1);
+  N = normalize(N + (vec4(r.x, 0.0, r.y, 0.0) * uCamWorld).xyz * 0.0035);
+
+  vec3 V = P / dist;
+  vec3 R = reflect(V, N);
+  float F = 0.03 + 0.97 * pow(1.0 - clamp(dot(-V, N), 0.0, 1.0), 4.0);
+  float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float t = 0.12 + dist * 0.01;
+  float last = 0.0;
+  float hit = 0.0;
+  vec2 at = vec2(0.0);
+  float reach = 0.0;
+  t *= 0.85 + 0.3 * j;
+  for (int i = 0; i < 26; i++) {
+    vec3 q = P + R * t;
+    vec4 c = uProj * vec4(q, 1.0);
+    if (c.w <= 0.0) break;
+    vec2 s = c.xy / c.w * 0.5 + 0.5;
+    if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0) break;
+    float sz = getViewZ(readDepth(s));
+    float gap = sz - q.z;
+    if (gap > 0.0 && gap < 0.25 + (t - last) * 1.6) {
+      // Home in on the surface.
+      float a = last, b = t;
+      for (int k = 0; k < 5; k++) {
+        float m = 0.5 * (a + b);
+        vec4 e = uProj * vec4(P + R * m, 1.0);
+        s = e.xy / e.w * 0.5 + 0.5;
+        if (getViewZ(readDepth(s)) - (P + R * m).z > 0.0) b = m;
+        else a = m;
+      }
+      at = s;
+      reach = b;
+      hit = 1.0;
+      break;
+    }
+    last = t;
+    t *= 1.24;
+    t += 0.05;
+  }
+  if (hit < 0.5) return;
+  // Taller smear for rougher, less wet road and longer reach.
+  float smear = (0.004 + 0.02 * (1.0 - wet)) * clamp(reach / 6.0, 0.15, 1.6) / max(dist / 12.0, 0.6);
+  vec3 sum = vec3(0.0);
+  float n = 0.0;
+  for (int k = 0; k < 7; k++) {
+    float o = (float(k) - 3.0 + j - 0.5) / 3.0;
+    vec3 c = texture2D(inputBuffer, clamp(at + vec2(o * smear * 0.12, o * smear), 0.0, 1.0)).rgb;
+    float g = 1.0 - 0.7 * abs(o);
+    sum += min(c, vec3(30.0)) * g;
+    n += g;
+  }
+  sum /= n;
+  vec2 e = smoothstep(vec2(0.0), vec2(0.07, 0.03), at) * smoothstep(vec2(0.0), vec2(0.07, 0.03), 1.0 - at);
+  float k = clamp(F * (0.35 + 0.9 * wet) * uStrength, 0.0, 0.92) * e.x * e.y * (1.0 - smoothstep(120.0, 260.0, dist));
+  outputColor = vec4(mix(inputColor.rgb, sum, k), 1.0);
+}`;
+
+class MirrorEffect extends Effect {
+  constructor() {
+    super('MirrorEffect', MIRROR, {
+      attributes: EffectAttribute.DEPTH | EffectAttribute.CONVOLUTION,
+      blendFunction: BlendFunction.SET,
+      uniforms: new Map([
+        ['uInvProj', new THREE.Uniform(new THREE.Matrix4())],
+        ['uProj', new THREE.Uniform(new THREE.Matrix4())],
+        ['uCamWorld', new THREE.Uniform(new THREE.Matrix4())],
+        ['uTime', new THREE.Uniform(0)],
+        ['uStrength', new THREE.Uniform(1)],
+      ]),
+    });
+  }
+
+  track(camera, time) {
+    const u = this.uniforms;
+    u.get('uInvProj').value.copy(camera.projectionMatrixInverse);
+    u.get('uProj').value.copy(camera.projectionMatrix);
+    u.get('uCamWorld').value.copy(camera.matrixWorld);
+    u.get('uTime').value = time;
+  }
+}
+
 const FINISH = /* glsl */ `
 uniform float uExposure;
 uniform vec3 uGrade;
@@ -266,6 +384,10 @@ export class Post {
       color: new THREE.Color(0, 0, 0),
     });
     this.composer.addPass(this.ao);
+    this.mirror = new MirrorEffect();
+    this.mirrorPass = new EffectPass(camera, this.mirror);
+    this.mirrorPass.enabled = false;
+    this.composer.addPass(this.mirrorPass);
     this.motion = new MotionEffect();
     this.composer.addPass(new EffectPass(camera, this.motion));
     this.bloom = new BloomEffect({
@@ -297,6 +419,12 @@ export class Post {
     this.applyInk();
   }
 
+  // Rain turns the road into a mirror; at night lamps bloom wider.
+  setWet(wet, night) {
+    this.mirrorPass.enabled = wet;
+    this.bloom.intensity = night ? 1.25 : 0.9;
+  }
+
   applyInk() {
     const s = this.style;
     // Line work stays as a light accent over the lit scene.
@@ -317,6 +445,7 @@ export class Post {
   render(camera, dt, { boost, impact, time, cut }) {
     if (cut) this.motion.cut();
     this.motion.track(camera, dt, boost, this.flashes);
+    if (this.mirrorPass.enabled) this.mirror.track(camera, time);
     const u = this.finish.uniforms;
     u.get('uImpact').value = this.flashes ? impact : 0;
     u.get('uSpeedLines').value = this.flashes ? boost : 0;

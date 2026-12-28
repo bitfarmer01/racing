@@ -133,3 +133,11 @@ vec4 antiTileArr(sampler2DArray t, vec2 uv, float layer) {
 }
 #endif
 `;
+
+// Lamp light on a prop, as props.js packs it: the street lamps' share plus
+// a half, and ten times the start straight's floodlights in twentieths.
+export const LAMP_UNPACK = /* glsl */ `
+uniform float uLamp, uNight;
+float lampOn(float w) {
+  return (mod(w, 10.0) - 0.5) * uLamp + floor(w / 10.0) / 20.0 * uNight;
+}`;
